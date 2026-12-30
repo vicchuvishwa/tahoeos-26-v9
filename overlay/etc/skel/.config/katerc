@@ -1,0 +1,18 @@
+[General]
+ShowMenuBar=false
+ShowStatusBar=true
+
+[KTextEditor Document]
+Tab Width=4
+
+[KTextEditor Renderer]
+Color Theme=Breeze Light
+Font=JetBrainsMono Nerd Font,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+
+[KTextEditor View]
+Dynamic Word Wrap=true
+Line Numbers=true
+Scroll Bar Mini Map=false
+
+[MainWindow]
+MenuBar=Disabled

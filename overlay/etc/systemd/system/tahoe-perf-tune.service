@@ -1,0 +1,13 @@
+[Unit]
+Description=TahoeOS 26 VM & hardware smoothness auto-tuner
+After=systemd-udevd.service sysctl.service
+Before=sddm.service display-manager.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=15
+ExecStart=/usr/local/bin/tahoe-perf-tune --boot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

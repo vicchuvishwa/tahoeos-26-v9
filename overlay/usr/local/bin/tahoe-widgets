@@ -1,0 +1,572 @@
+#!/usr/bin/env python3
+"""TahoeOS 26 Floating Desktop Widgets — exact Image 2 top-left Weather, AI Quick Actions & Mountain Photo."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+import threading
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/tahoe")
+import tahoe_ui as ui
+
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import (
+    QColor,
+    QCursor,
+    QFont,
+    QGuiApplication,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
+from PyQt6.QtWidgets import QApplication, QFileDialog, QVBoxLayout, QWidget
+
+WEATHER_CACHE = ui.CACHE_DIR / "weather.json"
+
+# Exact Image 2 initial display data (used immediately until Open-Meteo returns live data)
+DEFAULT_WEATHER = {
+    "city": "San Francisco",
+    "temp": 58,
+    "condition": "Mostly Sunny",
+    "high": 67,
+    "low": 52,
+    "icon": "sun_filled",
+    "hourly": [
+        {"label": "8 AM", "temp": 59, "icon": "sun_filled"},
+        {"label": "9 AM", "temp": 62, "icon": "sun_filled"},
+        {"label": "10 AM", "temp": 63, "icon": "sun_filled"},
+        {"label": "11 AM", "temp": 65, "icon": "sun_filled"},
+        {"label": "12 PM", "temp": 66, "icon": "wind"},
+        {"label": "1 PM", "temp": 67, "icon": "wind"},
+    ],
+}
+
+
+def _wmo_info(code: int) -> tuple[str, str]:
+    if code == 0:
+        return ("Clear", "sun_filled")
+    if code in (1, 2):
+        return ("Mostly Sunny", "sun_filled")
+    if code == 3:
+        return ("Cloudy", "cloud")
+    if code in (45, 48):
+        return ("Windy", "wind")
+    if code in (51, 53, 55, 61, 63, 65, 80, 81, 82):
+        return ("Rain", "rain")
+    if code in (71, 73, 75, 77, 85, 86):
+        return ("Snow", "cloud")
+    if code in (95, 96, 99):
+        return ("Storm", "rain")
+    return ("Partly Cloudy", "sun_filled")
+
+
+def _load_cached_weather(city: str) -> dict:
+    try:
+        if WEATHER_CACHE.exists():
+            data = json.loads(WEATHER_CACHE.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("city", "").lower() == city.lower() and data.get("hourly"):
+                return data
+    except Exception:
+        pass
+    out = dict(DEFAULT_WEATHER)
+    out["city"] = city
+    return out
+
+
+class WeatherWidget(QWidget):
+    """4x2 San Francisco Weather translucent Liquid Glass card matching Image 2."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, weather: dict, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.weather = weather
+        self.hovered = False
+        self.shadow_pad = 10
+        self.card_w = 332
+        self.card_h = 156
+        self.setFixedSize(self.card_w + self.shadow_pad * 2, self.card_h + self.shadow_pad * 2)
+        ui.set_interactive_cursor(self)
+        self.setToolTip("Click to refresh live weather (Open-Meteo)")
+        self._mode = ui.current_mode()
+
+    def set_weather(self, data: dict) -> None:
+        self.weather = data
+        self.update()
+
+    def set_mode(self, mode: str) -> None:
+        self._mode = mode
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        pad = self.shadow_pad
+        w, h = self.card_w, self.card_h
+
+        tc, bc = ui.clear_scrim_colors(mode=self._mode, hovered=self.hovered)
+        bt = QColor(255, 255, 255, 182 if self._mode != "dark" else 148)
+        bb = QColor(220, 240, 255, 88 if self._mode != "dark" else 74)
+
+        glass = ui.render_glass_pixmap(
+            w, h, radius=26.0,
+            top_color=tc, bottom_color=bc,
+            border_top=bt, border_bottom=bb,
+            sheen_alpha=46 if self.hovered else 34,
+            shadow_pad=pad, shadow_alpha=52,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="clear", mode=self._mode,
+        )
+        p.drawPixmap(0, 0, glass)
+        if self.hovered:
+            ui.draw_hover_glint(p, QRectF(pad, pad, w, h), 26.0, 0.5, 0.2, alpha=38)
+
+        ox, oy = pad, pad
+        white = QColor(255, 255, 255, 248)
+        muted = QColor(238, 246, 255, 224)
+
+        # City name + big temperature
+        p.setPen(white)
+        p.setFont(ui.ui_font(12, QFont.Weight.DemiBold))
+        p.drawText(QRectF(ox + 18, oy + 13, 190, 22), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(self.weather.get("city", "San Francisco")))
+
+        p.setFont(ui.ui_font(33, QFont.Weight.Light))
+        p.drawText(QRectF(ox + 16, oy + 32, 140, 48), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{self.weather.get('temp', 58)}°")
+
+        # Top-right sun glyph + condition + H/L
+        ui.draw_glyph(p, str(self.weather.get("icon", "sun_filled")), QRectF(ox + w - 42, oy + 13, 24, 24), QColor("#FFD60A"), stroke=2.0)
+
+        p.setPen(white)
+        p.setFont(ui.ui_font(10, QFont.Weight.Medium))
+        p.drawText(QRectF(ox + w - 156, oy + 42, 138, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(self.weather.get("condition", "Mostly Sunny"))[:18])
+
+        p.setPen(muted)
+        p.setFont(ui.ui_font(10, QFont.Weight.Medium))
+        p.drawText(
+            QRectF(ox + w - 156, oy + 59, 138, 18),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            f"H:{self.weather.get('high', 67)}°  L:{self.weather.get('low', 52)}°",
+        )
+
+        # 6-column hourly row (8 AM – 1 PM matching Image 2)
+        hourly = list(self.weather.get("hourly", DEFAULT_WEATHER["hourly"]))[:6]
+        col_w = (w - 24) / max(1, len(hourly))
+        for idx, item in enumerate(hourly):
+            cx = ox + 12 + idx * col_w
+            # Hour label
+            p.setPen(muted)
+            p.setFont(ui.ui_font(8, QFont.Weight.DemiBold))
+            p.drawText(QRectF(cx, oy + 88, col_w, 16), Qt.AlignmentFlag.AlignCenter, str(item.get("label", "")))
+            # Icon
+            ic = str(item.get("icon", "sun_filled"))
+            ic_color = QColor("#FFD60A") if ic.startswith("sun") else QColor(232, 244, 255, 232)
+            ui.draw_glyph(p, ic, QRectF(cx + col_w / 2 - 11, oy + 106, 22, 22), ic_color, stroke=1.7)
+            # Temp
+            p.setPen(white)
+            p.setFont(ui.ui_font(9, QFont.Weight.DemiBold))
+            p.drawText(QRectF(cx, oy + 129, col_w, 18), Qt.AlignmentFlag.AlignCenter, f"{item.get('temp', '--')}°")
+
+        p.end()
+
+
+class AIQuickActionsWidget(QWidget):
+    """2x2 crisp frosted white rounded-24px AI / Camera / Voice card matching Image 2."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.shadow_pad = 10
+        self.card_s = 159
+        self.hover_quad = -1  # 0=TL(AI), 1=TR(Shortcuts), 2=BL(Camera), 3=BR(Voice)
+        self._mode = ui.current_mode()
+        self.setFixedSize(self.card_s + self.shadow_pad * 2, self.card_s + self.shadow_pad * 2)
+        self.setMouseTracking(True)
+        ui.set_interactive_cursor(self)
+        self.setToolTip("AI Search · Camera · Voice · Shortcuts")
+
+    def set_mode(self, mode: str) -> None:
+        self._mode = mode
+        self.update()
+
+    def _quad_at(self, pos: QPointF) -> int:
+        pad = self.shadow_pad
+        rx = pos.x() - pad
+        ry = pos.y() - pad
+        if rx < 0 or ry < 0 or rx > self.card_s or ry > self.card_s:
+            return -1
+        col = 0 if rx < self.card_s / 2 else 1
+        row = 0 if ry < self.card_s / 2 else 1
+        return row * 2 + col
+
+    def mouseMoveEvent(self, event) -> None:
+        q = self._quad_at(event.position())
+        if q != self.hover_quad:
+            self.hover_quad = q
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.hover_quad = -1
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            q = self._quad_at(event.position())
+            if q == 0:
+                ui.launch_detached(["/usr/local/bin/tahoe-spotlight"])
+            elif q == 1:
+                ui.launch_detached(["/usr/local/bin/tahoe-shortcuts"])
+            elif q == 2:
+                ui.launch_detached(["spectacle"])
+            elif q == 3:
+                ui.launch_detached(["/usr/local/bin/tahoe-spotlight", "--voice"])
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pad = self.shadow_pad
+        s = self.card_s
+
+        if self._mode == "dark":
+            tc = QColor(36, 44, 62, 212)
+            bc = QColor(24, 32, 48, 200)
+            bt = QColor(255, 255, 255, 118)
+            bb = QColor(255, 255, 255, 48)
+            glyph_c = QColor("#F5F8FF")
+            hover_c = QColor(255, 255, 255, 34)
+        else:
+            tc = QColor(250, 252, 255, 208)
+            bc = QColor(236, 244, 255, 186)
+            bt = QColor(255, 255, 255, 245)
+            bb = QColor(255, 255, 255, 165)
+            glyph_c = QColor("#111827")
+            hover_c = QColor(0, 122, 255, 26)
+
+        glass = ui.render_glass_pixmap(
+            s, s, radius=26.0,
+            top_color=tc, bottom_color=bc,
+            border_top=bt, border_bottom=bb,
+            sheen_alpha=42,
+            shadow_pad=pad, shadow_alpha=46,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="clear", mode=self._mode,
+        )
+        p.drawPixmap(0, 0, glass)
+
+        # Hover highlight pill
+        quad_rects = [
+            QRectF(pad + 12, pad + 12, 64, 64),
+            QRectF(pad + 83, pad + 12, 64, 64),
+            QRectF(pad + 12, pad + 83, 64, 64),
+            QRectF(pad + 83, pad + 83, 64, 64),
+        ]
+        if 0 <= self.hover_quad < 4:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(hover_c)
+            p.drawRoundedRect(quad_rects[self.hover_quad], 18, 18)
+
+        # Exact Image 2 triad: AI rosette top-left, Camera bottom-left, Waveform bottom-right
+        ui.draw_glyph(p, "ai_knot", QRectF(pad + 22, pad + 22, 44, 44), glyph_c, stroke=2.0)
+        ui.draw_glyph(p, "camera", QRectF(pad + 24, pad + 95, 40, 40), glyph_c, stroke=2.0)
+        ui.draw_glyph(p, "waveform", QRectF(pad + 95, pad + 95, 40, 40), glyph_c, stroke=2.2)
+
+        # Top-right stays open & airy at rest (shows subtle sparkle only on hover)
+        if self.hover_quad == 1:
+            ui.draw_glyph(p, "actions", QRectF(pad + 97, pad + 26, 36, 36), QColor(glyph_c.red(), glyph_c.green(), glyph_c.blue(), 190), stroke=1.8)
+
+        p.end()
+
+
+class MountainPhotoWidget(QWidget):
+    """2x2 rounded-24px alpine photo card matching Image 2 (click to swap photo)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.shadow_pad = 10
+        self.card_s = 159
+        self.hovered = False
+        self.setFixedSize(self.card_s + self.shadow_pad * 2, self.card_s + self.shadow_pad * 2)
+        ui.set_interactive_cursor(self)
+        self.setToolTip("Click to choose a custom widget photo")
+        self._photo_pm: QPixmap = QPixmap()
+        self.reload_photo()
+
+    def reload_photo(self) -> None:
+        st = ui.load_state()
+        candidates = [
+            Path(str(st.get("widget_photo", ""))),
+            ui.PHOTO_MOUNTAIN,
+            ui.WALLPAPER_LIGHT_1080,
+            ui.WALLPAPER_LIGHT,
+        ]
+        loaded = QPixmap()
+        for c in candidates:
+            if c and c.is_file():
+                pm = QPixmap(str(c))
+                if not pm.isNull():
+                    loaded = pm
+                    break
+        if loaded.isNull():
+            self._photo_pm = ui.paint_mountain_fallback(self.card_s, self.card_s, radius=24.0)
+        else:
+            self._photo_pm = loaded
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            chosen, _ = QFileDialog.getOpenFileName(
+                self, "Choose Widget Photo", str(Path.home() / "Pictures"),
+                "Images (*.png *.jpg *.jpeg *.webp)",
+            )
+            if chosen:
+                ui.save_state({"widget_photo": chosen})
+                self.reload_photo()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        pad = self.shadow_pad
+        s = self.card_s
+
+        # Soft shadow baked into cached surface
+        shadow = ui.render_glass_pixmap(
+            s, s, radius=24.0,
+            top_color=QColor(255, 255, 255, 0), bottom_color=QColor(255, 255, 255, 0),
+            border_top=QColor(255, 255, 255, 0), border_bottom=QColor(255, 255, 255, 0),
+            sheen_alpha=0, shadow_pad=pad, shadow_alpha=48,
+            dpr=self.devicePixelRatioF(),
+        )
+        p.drawPixmap(0, 0, shadow)
+
+        target = QRectF(pad, pad, s, s)
+        ui.draw_rounded_pixmap(p, target, self._photo_pm, radius=24.0)
+
+        # Subtle specular glass rim
+        rim = QPainterPath()
+        rim.addRoundedRect(target.adjusted(0.75, 0.75, -0.75, -0.75), 23.5, 23.5)
+        bgrad = QLinearGradient(target.topLeft(), target.bottomRight())
+        bgrad.setColorAt(0.0, QColor(255, 255, 255, 195 if self.hovered else 142))
+        bgrad.setColorAt(1.0, QColor(255, 255, 255, 78 if self.hovered else 42))
+        p.setPen(QPen(bgrad, 1.25))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(rim)
+        p.end()
+
+
+class DesktopWidgets(QWidget):
+    weather_ready = pyqtSignal(dict)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Tahoe Widgets")
+        ui.apply_overlay_flags(self, layer="bottom", accepts_focus=False)
+
+        pad = 10
+        # Exact tight Image 2 positioning: Weather 332x156 above (159 + 14 + 159)
+        self.setFixedSize(332 + pad * 2, 156 + 14 + 159 + pad * 2)
+
+        city = str(ui.load_state().get("city", "San Francisco") or "San Francisco")
+        cached = _load_cached_weather(city)
+
+        self.weather_card = WeatherWidget(cached, self)
+        self.weather_card.move(0, 0)
+        self.weather_card.clicked.connect(self.fetch_weather_async)
+
+        self.qa_card = AIQuickActionsWidget(self)
+        self.qa_card.move(0, 156 + 14)
+
+        self.photo_card = MountainPhotoWidget(self)
+        self.photo_card.move(159 + 14, 156 + 14)
+
+        self.weather_ready.connect(self._on_weather)
+        self.position_top_left()
+
+        # Sync theme every 2s cleanly (no subprocess!)
+        self._last_mode = ui.current_mode()
+        self._last_optics = ui.get_optics()
+        self.mode_timer = QTimer(self)
+        self.mode_timer.timeout.connect(self._sync_theme)
+        self.mode_timer.start(1500)
+
+        # Fetch live weather via Open-Meteo non-blocking after UI appears
+        QTimer.singleShot(800, self.fetch_weather_async)
+        self.weather_timer = QTimer(self)
+        self.weather_timer.timeout.connect(self.fetch_weather_async)
+        self.weather_timer.start(15 * 60 * 1000)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        ui.clear_transparent(p)
+        p.end()
+
+    def apply_blur_region(self) -> None:
+        ui.enable_blur_rects(self, [
+            (self.weather_card.x() + 10, self.weather_card.y() + 10, 332, 156, 26),
+            (self.qa_card.x() + 10, self.qa_card.y() + 10, 159, 159, 26),
+        ])
+
+    def _sync_theme(self) -> None:
+        m = ui.current_mode()
+        if m != self._last_mode:
+            self._last_mode = m
+            self.weather_card.set_mode(m)
+            self.qa_card.set_mode(m)
+            self.weather_card.update()
+            self.qa_card.update()
+
+    def position_top_left(self) -> None:
+        ui.place_window(self, "top_left", margin_x=16, margin_y=12, top_bar_min=42)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not ui.set_layer_shell(
+            self,
+            layer=ui.LAYER_BOTTOM,
+            anchors=ui.ANCHOR_TOP | ui.ANCHOR_LEFT,
+            margin_top=12, margin_left=16,
+            keyboard_mode=ui.KB_NONE,
+            exclusive_zone=0,
+            scope="tahoe-widgets",
+        ):
+            self.position_top_left()
+            ui.skip_taskbar(self)
+        QTimer.singleShot(0, self.apply_blur_region)
+
+    def fetch_weather_async(self) -> None:
+        if ui.is_offscreen():
+            return
+        city = str(ui.load_state().get("city", "San Francisco") or "San Francisco")
+
+        def _worker() -> None:
+            try:
+                if city.lower() == "san francisco":
+                    lat, lon = 37.7749, -122.4194
+                else:
+                    geo_url = (
+                        "https://geocoding-api.open-meteo.com/v1/search?"
+                        f"name={urllib.parse.quote(city)}&count=1&language=en&format=json"
+                    )
+                    req = urllib.request.Request(geo_url, headers={"User-Agent": "TahoeOS-Widgets/2.0"})
+                    with urllib.request.urlopen(req, timeout=4.5) as resp:
+                        geo = json.loads(resp.read().decode("utf-8"))
+                    res = (geo.get("results") or [{}])[0]
+                    lat, lon = float(res["latitude"]), float(res["longitude"])
+
+                url = (
+                    f"https://api.open-meteo.com/v1/forecast?latitude={lat:.4f}&longitude={lon:.4f}"
+                    "&current=temperature_2m,weather_code&hourly=temperature_2m,weather_code,wind_speed_10m"
+                    "&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit"
+                    "&timezone=auto&forecast_days=2"
+                )
+                req = urllib.request.Request(url, headers={"User-Agent": "TahoeOS-Widgets/2.0"})
+                with urllib.request.urlopen(req, timeout=5.0) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+
+                cur = raw.get("current", {})
+                daily = raw.get("daily", {})
+                hourly_raw = raw.get("hourly", {})
+                times = hourly_raw.get("time", [])
+                temps = hourly_raw.get("temperature_2m", [])
+                codes = hourly_raw.get("weather_code", [])
+                winds = hourly_raw.get("wind_speed_10m", [])
+
+                now_hour = dt.datetime.now().hour
+                start_idx = min(now_hour, max(0, len(times) - 6))
+                hourly_out = []
+                for i in range(start_idx, min(start_idx + 6, len(times))):
+                    try:
+                        hh = int(times[i].split("T")[1].split(":")[0])
+                        lbl = f"{hh % 12 or 12} {'AM' if hh < 12 else 'PM'}"
+                    except Exception:
+                        lbl = "--"
+                    _, ic = _wmo_info(int(codes[i]) if i < len(codes) else 0)
+                    if i < len(winds) and float(winds[i]) >= 14.0 and ic == "sun_filled":
+                        ic = "wind"
+                    hourly_out.append({
+                        "label": lbl,
+                        "temp": int(round(float(temps[i]))) if i < len(temps) else 0,
+                        "icon": ic,
+                    })
+
+                cond, cur_ic = _wmo_info(int(cur.get("weather_code", 1)))
+                payload = {
+                    "city": city,
+                    "temp": int(round(float(cur.get("temperature_2m", 58)))),
+                    "condition": cond,
+                    "high": int(round(float((daily.get("temperature_2m_max") or [67])[0]))),
+                    "low": int(round(float((daily.get("temperature_2m_min") or [52])[0]))),
+                    "icon": cur_ic,
+                    "hourly": hourly_out,
+                }
+                ui.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                WEATHER_CACHE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                self.weather_ready.emit(payload)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_weather(self, payload: dict) -> None:
+        self.weather_card.set_weather(payload)
+
+
+def main() -> int:
+    ui.ensure_overlay_platform()
+    app = QApplication(sys.argv)
+    app.setApplicationName("Tahoe Widgets")
+    if ui.send_single_instance_msg("widgets", "ping"):
+        return 0
+    w = DesktopWidgets()
+    _ipc = ui.SingleInstanceServer("widgets", lambda _m: w.fetch_weather_async())
+    ui.set_layer_shell(
+        w,
+        layer=ui.LAYER_BOTTOM,
+        anchors=ui.ANCHOR_TOP | ui.ANCHOR_LEFT,
+        margin_top=12, margin_left=16,
+        keyboard_mode=ui.KB_NONE,
+        exclusive_zone=0,
+        scope="tahoe-widgets",
+    )
+    w.show()
+    rc = app.exec()
+    _ipc.close()
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

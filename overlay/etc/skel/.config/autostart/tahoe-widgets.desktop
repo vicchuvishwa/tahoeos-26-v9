@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TahoeOS 26 Desktop Widgets
+Comment=Shows translucent Weather, Quick Actions, and Photo widgets on the desktop
+Exec=sh -c '[ -d /usr/share/plasma/plasmoids/com.jaxparrow07.macoswidgets.weather ] || exec /usr/local/bin/tahoe-widgets'
+OnlyShowIn=KDE;
+X-KDE-Autostart-Phase=2
+NoDisplay=true

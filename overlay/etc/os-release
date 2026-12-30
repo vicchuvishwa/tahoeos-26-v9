@@ -1,0 +1,12 @@
+NAME="TahoeOS"
+PRETTY_NAME="TahoeOS 26 (Liquid Glass)"
+ID=tahoeos
+ID_LIKE=arch
+BUILD_ID=rolling
+VERSION_ID="26"
+ANSI_COLOR="38;2;96;165;250"
+HOME_URL="https://archlinux.org/"
+SUPPORT_URL="https://bbs.archlinux.org/"
+BUG_REPORT_URL="https://gitlab.archlinux.org/groups/archlinux/-/issues"
+PRIVACY_POLICY_URL="https://terms.archlinux.org/docs/privacy-policy/"
+LOGO=archlinux-logo

@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""TahoeOS 26 Folder Customizer — rainbow folder strip, symbol/emoji badge composer & live preview (Image 1)."""
+from __future__ import annotations
+
+import hashlib
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/tahoe")
+import tahoe_ui as ui
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCursor, QFont, QIcon
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+# Exact Image 1 rainbow folder row order
+FOLDER_PALETTES = [
+    ("Blue", "#5AC8FA", "#0A84FF", "folder-blue", False),
+    ("Purple", "#D882FF", "#9333EA", "folder-violet", False),
+    ("Pink", "#FF7AC3", "#DB2777", "folder-pink", False),
+    ("Red", "#FF7262", "#DC2626", "folder-red", False),
+    ("Orange", "#FDBA54", "#EA580C", "folder-orange", False),
+    ("Yellow", "#FEE15B", "#CA8A04", "folder-yellow", False),
+    ("Rainbow", "#38BDF8", "#F43F5E", "folder-favorites", True),
+    ("Grey", "#CBD5E1", "#64748B", "folder-grey", False),
+]
+
+EMOJIS = ["", "⭐", "❤️", "💻", "🎵", "📷", "☁️", "🚀", "🎮", "📁", "🔥", "🎨", "📝"]
+
+
+class FolderStyleApp(QWidget):
+    def __init__(self, initial_dir: str | None = None) -> None:
+        super().__init__()
+        self.setWindowTitle("Customize Folder — TahoeOS 26")
+        self.setFixedSize(620, 420)
+        self.target = Path(initial_dir) if initial_dir else Path.home() / "Documents"
+        self.sel_idx = 0
+        self.sel_emoji = ""
+
+        root = QFrame()
+        root.setObjectName("GlassRoot")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.addWidget(root)
+
+        vl = QVBoxLayout(root)
+        vl.setContentsMargins(24, 20, 24, 20)
+        vl.setSpacing(14)
+
+        hdr = QHBoxLayout()
+        t = QLabel("Customize Folders")
+        t.setFont(ui.ui_font(15, QFont.Weight.Bold))
+        sub = QLabel("Symbols, emoji, and colors")
+        sub.setStyleSheet("opacity: 0.72; font-size: 12px;")
+        hdr.addWidget(t)
+        hdr.addSpacing(8)
+        hdr.addWidget(sub)
+        hdr.addStretch(1)
+        vl.addLayout(hdr)
+
+        # Folder target row
+        pr = QHBoxLayout()
+        self.path_lbl = QLabel(str(self.target))
+        self.path_lbl.setStyleSheet("opacity: 0.80; font-size: 11px;")
+        pick = QPushButton("Choose Folder…")
+        pick.setObjectName("PillBtn")
+        pick.clicked.connect(self.choose_dir)
+        pr.addWidget(self.path_lbl, 1)
+        pr.addWidget(pick)
+        vl.addLayout(pr)
+
+        # Large live preview folder
+        self.preview_lbl = QLabel()
+        self.preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_lbl.setFixedHeight(104)
+        vl.addWidget(self.preview_lbl)
+
+        # Image 1 iconic rainbow folder strip
+        folder_row = QHBoxLayout()
+        folder_row.setSpacing(6)
+        self.folder_btns: list[QPushButton] = []
+        for idx, (label, top_h, bot_h, _theme_ic, rainbow) in enumerate(FOLDER_PALETTES):
+            pm = ui.paint_mac_folder(56, top_h, bot_h, "", rainbow)
+            b = QPushButton()
+            b.setIcon(QIcon(pm))
+            b.setIconSize(ui.make_tahoe_size(48, 48))
+            b.setFixedSize(62, 62)
+            b.setToolTip(label)
+            ui.set_interactive_cursor(b)
+            b.clicked.connect(lambda _=False, i=idx: self.select_color(i))
+            self.folder_btns.append(b)
+            folder_row.addWidget(b)
+        vl.addLayout(folder_row)
+
+        # Emoji / symbol badge row
+        em_row = QHBoxLayout()
+        em_row.setSpacing(4)
+        for em in EMOJIS:
+            b = QPushButton(em if em else "∅")
+            b.setObjectName("PillBtn")
+            b.setFixedSize(38, 34)
+            b.setStyleSheet("padding: 0; font-size: 15px;")
+            b.setToolTip("No badge" if not em else f"Badge: {em}")
+            b.clicked.connect(lambda _=False, e=em: self.select_emoji(e))
+            em_row.addWidget(b)
+        vl.addLayout(em_row)
+
+        # Bottom Apply bar
+        bot = QHBoxLayout()
+        self.status = QLabel("Pick a color & optional symbol, then click Apply.")
+        self.status.setStyleSheet("font-size: 11px; opacity: 0.78;")
+        apply_btn = QPushButton("Apply Folder Style")
+        apply_btn.setObjectName("PillBtn")
+        ui.set_prop(apply_btn, "active", "true")
+        apply_btn.clicked.connect(self.apply_style)
+        bot.addWidget(self.status, 1)
+        bot.addWidget(apply_btn)
+        vl.addLayout(bot)
+
+        self.setStyleSheet(ui.base_qss(ui.current_mode()))
+        self._refresh_preview()
+
+    def _refresh_preview(self) -> None:
+        label, top_h, bot_h, _theme_ic, rainbow = FOLDER_PALETTES[self.sel_idx]
+        pm = ui.paint_mac_folder(96, top_h, bot_h, self.sel_emoji, rainbow)
+        self.preview_lbl.setPixmap(pm)
+        for i, b in enumerate(self.folder_btns):
+            ring = "2px solid #007AFF" if i == self.sel_idx else "1px solid transparent"
+            bg = "rgba(0, 122, 255, 34)" if i == self.sel_idx else "transparent"
+            b.setStyleSheet(f"QPushButton {{ background: {bg}; border: {ring}; border-radius: 14px; }}")
+
+    def select_color(self, idx: int) -> None:
+        self.sel_idx = idx
+        self._refresh_preview()
+
+    def select_emoji(self, emoji: str) -> None:
+        self.sel_emoji = emoji
+        self._refresh_preview()
+
+    def choose_dir(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Choose Folder", str(self.target))
+        if chosen:
+            self.target = Path(chosen)
+            self.path_lbl.setText(str(self.target))
+
+    def apply_style(self) -> None:
+        label, top_h, bot_h, theme_ic, rainbow = FOLDER_PALETTES[self.sel_idx]
+        try:
+            self.target.mkdir(parents=True, exist_ok=True)
+            icon_ref = theme_ic
+            # If emoji or rainbow selected, compose a crisp custom PNG icon so Dolphin shows it verbatim!
+            if self.sel_emoji or rainbow:
+                icon_dir = Path.home() / ".local" / "share" / "tahoe-folder-icons"
+                icon_dir.mkdir(parents=True, exist_ok=True)
+                digest = hashlib.sha1(f"{label}:{self.sel_emoji}".encode("utf-8")).hexdigest()[:10]
+                out_png = icon_dir / f"folder-{digest}.png"
+                pm = ui.paint_mac_folder(128, top_h, bot_h, self.sel_emoji, rainbow)
+                pm.save(str(out_png), "PNG")
+                icon_ref = str(out_png)
+            dot = self.target / ".directory"
+            dot.write_text(f"[Desktop Entry]\nIcon={icon_ref}\n", encoding="utf-8")
+            self.status.setText(f"Applied '{label}' {self.sel_emoji} to {self.target.name}. Refresh Dolphin (F5).")
+        except Exception as exc:
+            self.status.setText(f"Error: {exc}")
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    arg = sys.argv[1] if len(sys.argv) > 1 else None
+    w = FolderStyleApp(arg)
+    w.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

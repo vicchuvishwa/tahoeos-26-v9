@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""TahoeOS 26 Shortcuts & Automations — Image 1 Private Cloud Compute builder banner + colorful automation tiles."""
+from __future__ import annotations
+
+import json
+import shlex
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/tahoe")
+import tahoe_ui as ui
+
+from PyQt6.QtCore import QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QCursor, QFont, QPainter
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+SHORTCUTS_FILE = Path.home() / ".config" / "tahoe" / "shortcuts.json"
+
+DEFAULTS = [
+    {"name": "Toggle Light / Dark", "glyph": "contrast", "color": "#007AFF", "cmd": "/usr/local/bin/tahoe-appearance-mode toggle"},
+    {"name": "Quick Screenshot", "glyph": "capture", "color": "#34C759", "cmd": "spectacle"},
+    {"name": "Control Center", "glyph": "stage_manager", "color": "#5856D6", "cmd": "/usr/local/bin/tahoe-control-center"},
+    {"name": "Spotlight Search", "glyph": "search", "color": "#0A84FF", "cmd": "/usr/local/bin/tahoe-spotlight"},
+    {"name": "Customize Folder", "glyph": "folder", "color": "#FF9500", "cmd": "/usr/local/bin/tahoe-folder-style"},
+    {"name": "Open Journal", "glyph": "butterfly", "color": "#AF52DE", "cmd": "/usr/local/bin/tahoe-journal"},
+    {"name": "Focus 25m Timer", "glyph": "timer", "color": "#0EA5E9", "cmd": "/usr/local/bin/tahoe-live-activity --timer 25m"},
+    {"name": "Game Overlay HUD", "glyph": "rocket", "color": "#EC4899", "cmd": "/usr/local/bin/tahoe-game-overlay"},
+    {"name": "About & Tint Studio", "glyph": "tahoe_logo", "color": "#06B6D4", "cmd": "/usr/local/bin/tahoe-about"},
+]
+
+# Image 1 iconic blue-to-teal automation glyph strip
+AUTOMATION_STRIP = [
+    ("alarm", "Schedule / Timer", "/usr/local/bin/tahoe-live-activity --timer 5m"),
+    ("note", "Quick Note", "/usr/local/bin/tahoe-journal"),
+    ("moon", "Focus / Dark", "/usr/local/bin/tahoe-appearance-mode toggle"),
+    ("folder", "Folder Style", "/usr/local/bin/tahoe-folder-style"),
+    ("send", "Share / Drop", "kdeconnect-app"),
+    ("photo", "Capture Screen", "spectacle"),
+    ("video", "Game HUD", "/usr/local/bin/tahoe-game-overlay"),
+]
+
+
+def load_shortcuts() -> list[dict]:
+    if SHORTCUTS_FILE.exists():
+        try:
+            data = json.loads(SHORTCUTS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, list) and data:
+                return data
+        except Exception:
+            pass
+    return list(DEFAULTS)
+
+
+def save_shortcuts(items: list[dict]) -> None:
+    SHORTCUTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SHORTCUTS_FILE.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+
+class ModelActionBanner(QWidget):
+    """Sleek 'Use Private Cloud Compute model' pill banner matching Image 1 (local on-device builder!)."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.hovered = False
+        self.setFixedHeight(52)
+        ui.set_interactive_cursor(self)
+
+    def enterEvent(self, e) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hovered = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        glass = ui.render_glass_pixmap(
+            self.width(), self.height(), radius=26.0,
+            top_color=QColor(255, 255, 255, 246 if self.hovered else 232),
+            bottom_color=QColor(238, 246, 255, 232 if self.hovered else 218),
+            border_top=QColor(255, 255, 255, 250),
+            border_bottom=QColor(186, 218, 255, 190),
+            sheen_alpha=44, shadow_pad=0, shadow_alpha=0,
+            dpr=self.devicePixelRatioF(),
+        )
+        p.drawPixmap(0, 0, glass)
+        ui.draw_glyph(p, "sparkle_orb", QRectF(18, 12, 28, 28), QColor("#007AFF"), stroke=2.0)
+
+        p.setPen(QColor("#0F172A"))
+        p.setFont(ui.ui_font(10, QFont.Weight.DemiBold))
+        p.drawText(QRectF(56, 0, 42, self.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Use")
+        p.setPen(QColor("#007AFF"))
+        p.setFont(ui.ui_font(10, QFont.Weight.Bold))
+        p.drawText(QRectF(88, 0, 224, self.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Intelligent Local Action")
+        p.setPen(QColor("#475569"))
+        p.setFont(ui.ui_font(9, QFont.Weight.Medium))
+        p.drawText(QRectF(314, 0, self.width() - 332, self.height()), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "On-Device Builder  →")
+        p.end()
+
+
+class StripGlyphButton(QWidget):
+    clicked = pyqtSignal()
+
+    def __init__(self, glyph: str, tip: str, color: str = "#007AFF", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.glyph = glyph
+        self.color = color
+        self.hovered = False
+        self.setFixedSize(48, 48)
+        self.setToolTip(tip)
+        ui.set_interactive_cursor(self)
+
+    def enterEvent(self, e) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hovered = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.hovered:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 122, 255, 32))
+            p.drawRoundedRect(QRectF(0, 0, 48, 48), 14, 14)
+        ui.draw_glyph(p, self.glyph, QRectF(10, 10, 28, 28), QColor(self.color), stroke=2.0)
+        p.end()
+
+
+class ShortcutsApp(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Shortcuts — TahoeOS 26")
+        self.resize(840, 580)
+        self.items = load_shortcuts()
+
+        root = QFrame()
+        root.setObjectName("GlassRoot")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.addWidget(root)
+
+        vl = QVBoxLayout(root)
+        vl.setContentsMargins(22, 18, 22, 18)
+        vl.setSpacing(14)
+
+        hdr = QHBoxLayout()
+        t = QLabel("Shortcuts & Automations")
+        t.setFont(ui.ui_font(16, QFont.Weight.Bold))
+        add_btn = QPushButton("+ Add Shortcut")
+        add_btn.setObjectName("PillBtn")
+        ui.set_prop(add_btn, "active", "true")
+        add_btn.clicked.connect(self.add_shortcut)
+        hdr.addWidget(t)
+        hdr.addStretch(1)
+        hdr.addWidget(add_btn)
+        vl.addLayout(hdr)
+
+        # Image 1 Intelligent action banner (runs real local builder templates)
+        banner = ModelActionBanner(self)
+        banner.clicked.connect(self.open_smart_builder)
+        vl.addWidget(banner)
+
+        # Image 1 colorful blue-to-teal automation strip
+        strip_card = QFrame()
+        strip_card.setObjectName("GlassCard")
+        sl = QHBoxLayout(strip_card)
+        sl.setContentsMargins(18, 8, 18, 8)
+        sl.setSpacing(10)
+        strip_colors = ["#0066FF", "#0A7CFF", "#0088FF", "#0099FF", "#0EA5E9", "#06B6D4", "#0891B2"]
+        for i, (glyph, tip, cmd) in enumerate(AUTOMATION_STRIP):
+            sb = StripGlyphButton(glyph, tip, strip_colors[i % len(strip_colors)])
+            sb.clicked.connect(lambda c=cmd, lb=tip: self._run_cmd(c, lb))
+            sl.addWidget(sb)
+        vl.addWidget(strip_card)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.grid_host = QWidget()
+        self.grid = QGridLayout(self.grid_host)
+        self.grid.setSpacing(12)
+        self.scroll.setWidget(self.grid_host)
+        vl.addWidget(self.scroll, 1)
+
+        self.status = QLabel("Click any shortcut card or automation icon to run locally.")
+        self.status.setStyleSheet("font-size: 11px; opacity: 0.78;")
+        vl.addWidget(self.status)
+
+        self.setStyleSheet(ui.base_qss(ui.current_mode()))
+        self.rebuild_grid()
+
+    def rebuild_grid(self) -> None:
+        while self.grid.count():
+            item = self.grid.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for idx, sc in enumerate(self.items):
+            btn = QPushButton(sc["name"])
+            btn.setMinimumSize(190, 96)
+            color = sc.get("color", "#007AFF")
+            btn.setStyleSheet(
+                f"QPushButton {{ background-color: {color}; color: white; border-radius: 20px; "
+                "border: 1px solid rgba(255,255,255,155); font-weight: 600; font-size: 13px; padding: 14px; }"
+                "QPushButton:hover { border: 2px solid white; }"
+            )
+            btn.clicked.connect(lambda _=False, s=sc: self._run_cmd(s["cmd"], s["name"]))
+            self.grid.addWidget(btn, idx // 3, idx % 3)
+
+    def _run_cmd(self, cmd: str, label: str) -> None:
+        try:
+            ui.launch_detached(shlex.split(cmd))
+            self.status.setText(f"Ran: {label}")
+        except Exception as exc:
+            self.status.setText(f"Error: {exc}")
+
+    def open_smart_builder(self) -> None:
+        presets = [
+            "Focus Work Mode (Dark + 25m Timer)",
+            "Morning Light Azure Desktop",
+            "Quick Screenshot + Journal Note",
+            "Clean Downloads Older Than 30 Days",
+            "Custom Local Shell Command…",
+        ]
+        choice, ok = QInputDialog.getItem(self, "Intelligent Local Action Builder", "Pick a local automation template:", presets, 0, False)
+        if not ok or not choice:
+            return
+        mapping = {
+            presets[0]: ("Focus Work Mode", "#5856D6", "sh -c '/usr/local/bin/tahoe-appearance-mode dark; /usr/local/bin/tahoe-live-activity --timer 25m &'"),
+            presets[1]: ("Morning Light Mode", "#007AFF", "/usr/local/bin/tahoe-appearance-mode light"),
+            presets[2]: ("Capture & Journal", "#34C759", "sh -c 'spectacle & /usr/local/bin/tahoe-journal &'"),
+            presets[3]: ("Clean Old Downloads", "#FF3B30", "sh -c 'find ~/Downloads -type f -mtime +30 -delete'"),
+        }
+        if choice in mapping:
+            name, color, cmd = mapping[choice]
+            self.items.append({"name": name, "color": color, "cmd": cmd})
+            save_shortcuts(self.items)
+            self.rebuild_grid()
+            self.status.setText(f"Added local automation: {name}")
+        else:
+            self.add_shortcut()
+
+    def add_shortcut(self) -> None:
+        name, ok = QInputDialog.getText(self, "New Shortcut", "Shortcut name:")
+        if not ok or not name.strip():
+            return
+        cmd, ok = QInputDialog.getText(self, "New Shortcut", "Local command to run:")
+        if not ok or not cmd.strip():
+            return
+        self.items.append({"name": name.strip(), "color": "#007AFF", "cmd": cmd.strip()})
+        save_shortcuts(self.items)
+        self.rebuild_grid()
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("Shortcuts")
+    w = ShortcutsApp()
+    w.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

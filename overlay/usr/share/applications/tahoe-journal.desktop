@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Journal
+Comment=Frosted glass Markdown Journal & Quick Notes
+Exec=/usr/local/bin/tahoe-journal
+Icon=accessories-text-editor
+Categories=Office;Utility;
+Terminal=false

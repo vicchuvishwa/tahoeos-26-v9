@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=About TahoeOS
+Comment=System specs, Light/Dark Liquid Glass, and Icon Tinting
+Exec=/usr/local/bin/tahoe-about
+Icon=help-about
+Categories=System;Settings;
+Terminal=false

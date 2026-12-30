@@ -1,0 +1,1221 @@
+#!/usr/bin/env python3
+"""TahoeOS 26 Control Center — floating transparent Liquid Glass tiles matching Image 2 + Image 1 customization drawer."""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+
+sys.path.insert(0, "/usr/local/lib/tahoe")
+import tahoe_ui as ui
+
+from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt6.QtGui import (
+    QColor,
+    QCursor,
+    QFont,
+    QGuiApplication,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
+from PyQt6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
+
+
+def _draw_minus_badge(p: QPainter, x: float, y: float) -> None:
+    """Frosted white circular '-' badge matching Image 2 & Image 1 edit mode."""
+    r = QRectF(x, y, 22, 22)
+    p.setPen(QPen(QColor(255, 255, 255, 200), 1.0))
+    p.setBrush(QColor(228, 236, 246, 218))
+    p.drawEllipse(r)
+    ui.draw_glyph(p, "minus", r.adjusted(4, 4, -4, -4), QColor("#1E293B"), stroke=2.4)
+
+
+class PillTile(QWidget):
+    """Wide glass pill with circular white icon badge + Title + Status (Wi-Fi / Focus)."""
+
+    clicked = pyqtSignal()
+    removed = pyqtSignal()
+
+    def __init__(self, glyph: str, title: str, subtitle: str, badge_color: str = "#007AFF", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.glyph = glyph
+        self.title = title
+        self.subtitle = subtitle
+        self.badge_color = badge_color
+        self.active = True
+        self.edit_mode = False
+        self.hovered = False
+        self.pressed = False
+        self._ptr_x = 0.35
+        self._ptr_y = 0.25
+        self.pad = 6
+        self.setFixedSize(142 + self.pad * 2, 64 + self.pad * 2)
+        self.setMouseTracking(True)
+        ui.set_interactive_cursor(self)
+
+    def set_state(self, subtitle: str, active: bool, title: str | None = None) -> None:
+        if title is not None:
+            self.title = title
+        self.subtitle = subtitle
+        self.active = active
+        self.update()
+
+    def enterEvent(self, e) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hovered = False
+        self.pressed = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseMoveEvent(self, e) -> None:
+        self._ptr_x = max(0.0, min(1.0, e.position().x() / max(1.0, self.width())))
+        self._ptr_y = max(0.0, min(1.0, e.position().y() / max(1.0, self.height())))
+        if self.hovered:
+            self.update()
+        super().mouseMoveEvent(e)
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.pressed = True
+            self.update()
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        self.pressed = False
+        self.update()
+        if e.button() == Qt.MouseButton.LeftButton:
+            if self.edit_mode and e.position().x() < 28 and e.position().y() < 28:
+                self.removed.emit()
+            else:
+                self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        if self.pressed:
+            p.translate(self.width() / 2.0, self.height() / 2.0)
+            p.scale(0.97, 0.97)
+            p.translate(-self.width() / 2.0, -self.height() / 2.0)
+        pad = self.pad
+        w, h = 142, 64
+
+        tc, bc = ui.clear_scrim_colors(hovered=self.hovered, active_tint=self.active)
+
+        glass = ui.render_glass_pixmap(
+            w, h, radius=32.0,
+            top_color=tc, bottom_color=bc,
+            border_top=QColor(255, 255, 255, 192),
+            border_bottom=QColor(255, 255, 255, 96),
+            sheen_alpha=42 if self.hovered else 28,
+            shadow_pad=pad, shadow_alpha=44,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="clear",
+        )
+        p.drawPixmap(0, 0, glass)
+        if self.hovered:
+            ui.draw_hover_glint(p, QRectF(pad, pad, w, h), 32.0, self._ptr_x, self._ptr_y, alpha=56)
+
+        # Circular white icon badge
+        br = QRectF(pad + 10, pad + 11, 42, 42)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(248, 251, 255, 240 if self.active else 175))
+        p.drawEllipse(br)
+        ic_c = QColor(self.badge_color) if self.active else QColor(60, 82, 112, 210)
+        ui.draw_glyph(p, self.glyph, br.adjusted(9, 9, -9, -9), ic_c, stroke=2.1)
+
+        # Text
+        p.setPen(QColor(255, 255, 255, 248))
+        p.setFont(ui.ui_font(10, QFont.Weight.DemiBold))
+        p.drawText(QRectF(pad + 59, pad + 16, 74, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.title)
+        p.setPen(QColor(235, 246, 255, 214))
+        p.setFont(ui.ui_font(8, QFont.Weight.Medium))
+        p.drawText(QRectF(pad + 59, pad + 33, 74, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.subtitle[:13])
+
+        if self.edit_mode:
+            _draw_minus_badge(p, pad - 4, pad - 4)
+        p.end()
+
+
+class CircleGlyphTile(QWidget):
+    """Floating circular glass button (white-active for BT/AirDrop, royal-blue for bottom row)."""
+
+    clicked = pyqtSignal()
+    removed = pyqtSignal()
+
+    def __init__(
+        self,
+        glyph: str,
+        tooltip: str,
+        style_kind: str = "white_toggle",  # "white_toggle" | "blue_circle" | "glass_square" | "empty_slot"
+        size: int = 66,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.glyph = glyph
+        self.style_kind = style_kind
+        self.tile_size = size
+        self.active = False
+        self.edit_mode = False
+        self.hovered = False
+        self.pressed = False
+        self._ptr_x = 0.42
+        self._ptr_y = 0.28
+        self.pad = 6
+        self.setFixedSize(size + self.pad * 2, size + self.pad * 2)
+        self.setToolTip(tooltip)
+        if style_kind != "empty_slot":
+            self.setMouseTracking(True)
+            ui.set_interactive_cursor(self)
+
+    def set_active(self, active: bool) -> None:
+        self.active = active
+        self.update()
+
+    def enterEvent(self, e) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hovered = False
+        self.pressed = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseMoveEvent(self, e) -> None:
+        self._ptr_x = max(0.0, min(1.0, e.position().x() / max(1.0, self.width())))
+        self._ptr_y = max(0.0, min(1.0, e.position().y() / max(1.0, self.height())))
+        if self.hovered and self.style_kind != "empty_slot":
+            self.update()
+        super().mouseMoveEvent(e)
+
+    def mousePressEvent(self, e) -> None:
+        if self.style_kind != "empty_slot" and e.button() == Qt.MouseButton.LeftButton:
+            self.pressed = True
+            self.update()
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        self.pressed = False
+        self.update()
+        if self.style_kind == "empty_slot":
+            return
+        if e.button() == Qt.MouseButton.LeftButton:
+            if self.edit_mode and e.position().x() < 26 and e.position().y() < 26:
+                self.removed.emit()
+            else:
+                self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.pressed and self.style_kind != "empty_slot":
+            p.translate(self.width() / 2.0, self.height() / 2.0)
+            p.scale(0.96, 0.96)
+            p.translate(-self.width() / 2.0, -self.height() / 2.0)
+        pad = self.pad
+        s = self.tile_size
+        radius = 22.0 if self.style_kind == "glass_square" else s / 2.0
+
+        if self.style_kind == "empty_slot":
+            tc = QColor(28, 38, 54, 42)
+            bc = QColor(18, 28, 46, 52)
+            bt = QColor(255, 255, 255, 72)
+            bb = QColor(255, 255, 255, 28)
+            glyph_c = QColor(255, 255, 255, 0)
+            shadow_a = 16
+        elif self.style_kind == "white_toggle":
+            if self.active:
+                tc = QColor(252, 254, 255, 240 if not self.hovered else 252)
+                bc = QColor(238, 246, 255, 228)
+                bt = QColor(255, 255, 255, 252)
+                bb = QColor(255, 255, 255, 168)
+                glyph_c = QColor("#007AFF")
+            else:
+                tc, bc = ui.clear_scrim_colors(hovered=self.hovered)
+                bt = QColor(255, 255, 255, 168)
+                bb = QColor(255, 255, 255, 82)
+                glyph_c = QColor(255, 255, 255, 244)
+            shadow_a = 42
+        elif self.style_kind == "glass_square":
+            if self.active:
+                tc = QColor(250, 252, 255, 238)
+                bc = QColor(232, 242, 255, 222)
+                glyph_c = QColor("#007AFF")
+            else:
+                tc, bc = ui.clear_scrim_colors(hovered=self.hovered)
+                glyph_c = QColor(255, 255, 255, 248)
+            bt = QColor(255, 255, 255, 192)
+            bb = QColor(255, 255, 255, 92)
+            shadow_a = 40
+        else:  # blue_circle
+            if self.active:
+                tc = QColor(250, 252, 255, 238)
+                bc = QColor(232, 242, 255, 224)
+                glyph_c = QColor("#007AFF")
+            else:
+                tc, bc = ui.clear_scrim_colors(hovered=self.hovered)
+                glyph_c = QColor(255, 255, 255, 250)
+            bt = QColor(255, 255, 255, 188)
+            bb = QColor(255, 255, 255, 90)
+            shadow_a = 38
+
+        glass = ui.render_glass_pixmap(
+            s, s, radius=radius,
+            top_color=tc, bottom_color=bc,
+            border_top=bt, border_bottom=bb,
+            sheen_alpha=36 if self.style_kind != "empty_slot" else 0,
+            shadow_pad=pad, shadow_alpha=shadow_a,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="clear",
+        )
+        p.drawPixmap(0, 0, glass)
+        if self.hovered and self.style_kind != "empty_slot":
+            ui.draw_hover_glint(p, QRectF(pad, pad, s, s), radius, self._ptr_x, self._ptr_y, alpha=58)
+
+        if self.glyph and self.style_kind != "empty_slot":
+            inset = 18
+            ui.draw_glyph(p, self.glyph, QRectF(pad + inset, pad + inset, s - inset * 2, s - inset * 2), glyph_c, stroke=2.0)
+
+        if self.edit_mode and self.style_kind != "empty_slot":
+            _draw_minus_badge(p, pad - 4, pad - 4)
+        p.end()
+
+
+class NowPlayingTile(QWidget):
+    """Tall frosted glass Now Playing card matching Image 2 right column."""
+
+    media_action = pyqtSignal(str)
+    removed = pyqtSignal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.title = "Not Playing"
+        self.artist = "Open Music to play"
+        self.playing = False
+        self.art_pm = QPixmap()
+        self.edit_mode = False
+        self.pad = 6
+        self.w = 144
+        self.h = 140
+        self.setFixedSize(self.w + self.pad * 2, self.h + self.pad * 2)
+        ui.set_interactive_cursor(self)
+
+    def set_track(self, title: str, artist: str, playing: bool, art_path: str = "") -> None:
+        self.title = title or "Not Playing"
+        self.artist = artist or ("Playing" if playing else "Open Music to play")
+        self.playing = playing
+        if art_path and os.path.isfile(art_path):
+            pm = QPixmap(art_path)
+            if not pm.isNull():
+                self.art_pm = pm
+        self.update()
+
+    def mouseReleaseEvent(self, e) -> None:
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        x = e.position().x() - self.pad
+        y = e.position().y() - self.pad
+        if self.edit_mode and x < 24 and y < 24:
+            self.removed.emit()
+            return
+        if y >= 92:
+            if x < self.w / 3:
+                self.media_action.emit("previous")
+            elif x < self.w * 2 / 3:
+                self.media_action.emit("play-pause")
+            else:
+                self.media_action.emit("next")
+        else:
+            self.media_action.emit("play-pause")
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        pad = self.pad
+        w, h = self.w, self.h
+
+        tc, bc = ui.clear_scrim_colors()
+        glass = ui.render_glass_pixmap(
+            w, h, radius=26.0,
+            top_color=tc, bottom_color=bc,
+            border_top=QColor(255, 255, 255, 192),
+            border_bottom=QColor(255, 255, 255, 96),
+            sheen_alpha=40,
+            shadow_pad=pad, shadow_alpha=44,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="clear",
+        )
+        p.drawPixmap(0, 0, glass)
+
+        # Album art thumbnail
+        art_rect = QRectF(pad + 14, pad + 12, 48, 48)
+        if not self.art_pm.isNull():
+            ui.draw_rounded_pixmap(p, art_rect, self.art_pm, radius=10.0)
+        else:
+            ap = QPainterPath()
+            ap.addRoundedRect(art_rect, 10.0, 10.0)
+            ag = QLinearGradient(art_rect.topLeft(), art_rect.bottomRight())
+            ag.setColorAt(0.0, QColor("#F59E0B"))
+            ag.setColorAt(0.5, QColor("#D946EF"))
+            ag.setColorAt(1.0, QColor("#1D4ED8"))
+            p.fillPath(ap, ag)
+            ui.draw_glyph(p, "music_shazam", art_rect.adjusted(10, 10, -10, -10), QColor(255, 255, 255, 238), stroke=2.0)
+
+        p.setPen(QPen(QColor(255, 255, 255, 130), 1.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(art_rect, 10.0, 10.0)
+
+        # Title + artist
+        p.setPen(QColor(255, 255, 255, 248))
+        p.setFont(ui.ui_font(10, QFont.Weight.DemiBold))
+        p.drawText(QRectF(pad + 14, pad + 64, w - 26, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.title[:16])
+
+        p.setPen(QColor(235, 245, 255, 210))
+        p.setFont(ui.ui_font(8, QFont.Weight.Medium))
+        p.drawText(QRectF(pad + 14, pad + 80, w - 26, 15), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.artist[:20])
+
+        # Playback controls
+        white = QColor(255, 255, 255, 244)
+        ui.draw_glyph(p, "prev", QRectF(pad + 18, pad + 104, 24, 24), white, stroke=1.8)
+        ui.draw_glyph(p, "pause" if self.playing else "play", QRectF(pad + 60, pad + 103, 26, 26), white, stroke=1.8)
+        ui.draw_glyph(p, "next", QRectF(pad + 102, pad + 104, 24, 24), white, stroke=1.8)
+
+        if self.edit_mode:
+            _draw_minus_badge(p, pad - 4, pad - 4)
+        p.end()
+
+
+class GlassSliderTile(QWidget):
+    """Wide frosted azure Liquid Glass slider card (Display / Sound) matching Image 2."""
+
+    value_changed = pyqtSignal(int)
+    airplay_clicked = pyqtSignal()
+    removed = pyqtSignal()
+
+    def __init__(
+        self,
+        title: str,
+        left_glyph: str,
+        right_glyph: str,
+        initial: int = 75,
+        show_airplay: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.title = title
+        self.left_glyph = left_glyph
+        self.right_glyph = right_glyph
+        self.value = initial
+        self.show_airplay = show_airplay
+        self.edit_mode = False
+        self._dragging = False
+        self.hovered = False
+        self.pad = 6
+        self.w = 296
+        self.h = 66
+        self.setFixedSize(self.w + self.pad * 2, self.h + self.pad * 2)
+        ui.set_interactive_cursor(self)
+
+    def set_value_silent(self, val: int) -> None:
+        if not self._dragging:
+            self.value = max(0, min(100, int(val)))
+            self.update()
+
+    def _track_rect(self) -> QRectF:
+        right_reserve = 68 if self.show_airplay else 36
+        return QRectF(self.pad + 34, self.pad + 36, self.w - 34 - right_reserve, 14)
+
+    def _update_from_x(self, x: float) -> None:
+        tr = self._track_rect()
+        frac = max(0.0, min(1.0, (x - tr.left()) / max(1.0, tr.width())))
+        new_val = int(round(frac * 100))
+        if new_val != self.value:
+            self.value = new_val
+            self.update()
+            self.value_changed.emit(new_val)
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        if self.edit_mode and e.position().x() < 26 and e.position().y() < 26:
+            self.removed.emit()
+            return
+        if self.show_airplay and e.position().x() >= self.pad + self.w - 38:
+            self.airplay_clicked.emit()
+            return
+        self._dragging = True
+        self._animate_knob(1.4)
+        self._update_from_x(e.position().x())
+
+    def _animate_knob(self, target: float) -> None:
+        anim = getattr(self, "_knob_anim", None)
+        if anim is None:
+            anim = QVariantAnimation(self)
+            anim.setDuration(200)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim.valueChanged.connect(lambda v: (setattr(self, "_knob_scale", float(v)), self.update()))
+            self._knob_anim = anim
+            self._knob_scale = 0.0
+        anim.stop()
+        anim.setStartValue(float(getattr(self, "_knob_scale", 0.0)))
+        anim.setEndValue(float(target))
+        anim.start()
+
+    def mouseMoveEvent(self, e) -> None:
+        if self._dragging:
+            self._update_from_x(e.position().x())
+
+    def enterEvent(self, e) -> None:
+        self.hovered = True
+        if not self._dragging:
+            self._animate_knob(1.0)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hovered = False
+        if not self._dragging:
+            self._animate_knob(0.0)
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        self._dragging = False
+        self._animate_knob(1.0 if self.hovered else 0.0)
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        pad = self.pad
+        w, h = self.w, self.h
+
+        # Apple HIG dark-slate dimming scrim over Clear glass (razor-readable on #FFFFFF!)
+        tc, bc = ui.clear_scrim_colors(hovered=self.hovered)
+        glass = ui.render_glass_pixmap(
+            w, h, radius=24.0,
+            top_color=tc, bottom_color=bc,
+            border_top=QColor(255, 255, 255, 194),
+            border_bottom=QColor(255, 255, 255, 98),
+            sheen_alpha=36,
+            shadow_pad=pad, shadow_alpha=44,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="clear",
+        )
+        p.drawPixmap(0, 0, glass)
+
+        # Title (nudge right slightly in edit mode so '-' badge never overlaps label)
+        p.setPen(QColor(255, 255, 255, 252))
+        p.setFont(ui.ui_font(9, QFont.Weight.DemiBold))
+        tx_off = 22 if self.edit_mode else 15
+        p.drawText(QRectF(pad + tx_off, pad + 8, 140, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.title)
+
+        tr = self._track_rect()
+        bar_h = 5.0
+        by = tr.center().y() - bar_h / 2.0
+
+        track_path = QPainterPath()
+        track_path.addRoundedRect(QRectF(tr.left(), by, tr.width(), bar_h), bar_h / 2.0, bar_h / 2.0)
+        p.fillPath(track_path, QColor(255, 255, 255, 76))
+
+        fill_w = max(bar_h, tr.width() * (self.value / 100.0))
+        fill_path = QPainterPath()
+        fill_path.addRoundedRect(QRectF(tr.left(), by, fill_w, bar_h), bar_h / 2.0, bar_h / 2.0)
+        p.fillPath(fill_path, QColor(255, 255, 255, 248))
+
+        # Morphing glossy Liquid Glass knob (0 -> 1.0 hover -> 1.4 drag!)
+        ks = float(getattr(self, "_knob_scale", 0.0))
+        if ks > 0.05:
+            kx = max(tr.left() + 8.0, min(tr.right() - 8.0, tr.left() + tr.width() * (self.value / 100.0)))
+            ky = tr.center().y()
+            rad = 7.5 * ks
+            knob = QRectF(kx - rad, ky - rad, rad * 2.0, rad * 2.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 18, 52, int(64 * min(1.0, ks))))
+            p.drawEllipse(knob.translated(0, 1.5))
+            if self._dragging:
+                # Translucent Liquid Glass bubble during drag
+                p.setPen(QPen(QColor(255, 255, 255, 245), 1.4))
+                p.setBrush(QColor(255, 255, 255, 118))
+            else:
+                p.setPen(QPen(QColor(255, 255, 255, 245), 1.0))
+                p.setBrush(QColor(252, 254, 255, 252))
+            p.drawEllipse(knob)
+
+        # Left / Right glyphs
+        ic_c = QColor(255, 255, 255, 224)
+        ui.draw_glyph(p, self.left_glyph, QRectF(pad + 11, tr.center().y() - 9, 18, 18), ic_c, stroke=1.7)
+        rx = tr.right() + 7
+        ui.draw_glyph(p, self.right_glyph, QRectF(rx, tr.center().y() - 10, 20, 20), ic_c, stroke=1.8)
+
+        if self.show_airplay:
+            ar = QRectF(pad + w - 34, tr.center().y() - 13, 26, 26)
+            p.setPen(QPen(QColor(255, 255, 255, 118), 1.0))
+            p.setBrush(QColor(255, 255, 255, 42))
+            p.drawEllipse(ar)
+            ui.draw_glyph(p, "airplay", ar.adjusted(5, 5, -5, -5), QColor(255, 255, 255, 242), stroke=1.7)
+
+        if self.edit_mode:
+            _draw_minus_badge(p, pad - 4, pad - 4)
+        p.end()
+
+
+class GalleryTile(QWidget):
+    """Rounded translucent tile inside Image 1's left Control Center Customization Drawer."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, glyph: str, title: str, subtitle: str = "", wide: bool = False, tall: bool = False, width_override: int = 0, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.glyph = glyph
+        self.title = title
+        self.subtitle = subtitle
+        self.hovered = False
+        w = width_override if width_override > 0 else (136 if wide else 64)
+        h = 104 if tall else 64
+        if wide and not tall:
+            h = 48
+        self.tw, self.th = w, h
+        self.setFixedSize(w, h)
+        ui.set_interactive_cursor(self)
+
+    def enterEvent(self, e) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hovered = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        r = 22.0 if self.th >= 64 else 24.0
+        glass = ui.render_glass_pixmap(
+            self.tw, self.th, radius=r,
+            top_color=QColor(36, 106, 172, 118 if self.hovered else 86),
+            bottom_color=QColor(24, 86, 150, 106 if self.hovered else 74),
+            border_top=QColor(255, 255, 255, 168 if self.hovered else 112),
+            border_bottom=QColor(255, 255, 255, 62),
+            sheen_alpha=36 if self.hovered else 20,
+            shadow_pad=0, shadow_alpha=0,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="clear",
+        )
+        p.drawPixmap(0, 0, glass)
+        if self.hovered:
+            ui.draw_hover_glint(p, QRectF(0, 0, self.tw, self.th), r, 0.45, 0.25, alpha=46)
+
+        white = QColor(255, 255, 255, 245)
+        if self.th >= 100:
+            ui.draw_glyph(p, self.glyph, QRectF(12, 13, 24, 24), white, stroke=1.9)
+            p.setPen(white)
+            p.setFont(ui.ui_font(8 if self.tw < 100 else 9, QFont.Weight.DemiBold))
+            p.drawText(QRectF(11, 46, self.tw - 18, 38), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, self.title)
+            if self.subtitle:
+                p.setPen(QColor(232, 244, 255, 200))
+                p.setFont(ui.ui_font(8, QFont.Weight.Normal))
+                p.drawText(QRectF(12, 80, self.tw - 18, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.subtitle)
+        elif self.tw > 80:
+            ui.draw_glyph(p, self.glyph, QRectF(12, (self.th - 22) / 2, 22, 22), white, stroke=1.9)
+            p.setPen(white)
+            p.setFont(ui.ui_font(9, QFont.Weight.DemiBold))
+            p.drawText(QRectF(40, 6, self.tw - 48, self.th - 12), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap, self.title)
+        else:
+            ui.draw_glyph(p, self.glyph, QRectF((self.tw - 24) / 2, (self.th - 24) / 2, 24, 24), white, stroke=1.9)
+        p.end()
+
+
+class CustomizationDrawer(QWidget):
+    """Sleek frosted sky-blue left drawer inspired by Image 1's Control Center customization panel."""
+
+    action_triggered = pyqtSignal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.pad = 10
+        self.dw = 426
+        self.dh = 504
+        self.setFixedSize(self.dw + self.pad * 2, self.dh + self.pad * 2)
+
+        def _add(glyph, title, subtitle, action, x, y, wide=False, tall=False, width_override=0):
+            t = GalleryTile(glyph, title, subtitle, wide=wide, tall=tall, width_override=width_override, parent=self)
+            t.move(self.pad + x, self.pad + y)
+            t.clicked.connect(lambda a=action: self.action_triggered.emit(a))
+            return t
+
+        # Suggestions section (right column widened to 88px so labels never clip!)
+        _add("bulb", "Scene or\nAccessory", "", "shortcuts", 20, 48, wide=True, tall=True)
+        _add("alarm", "Alarm", "", "timer", 168, 48)
+        _add("capture", "Capture", "", "capture", 242, 48)
+        _add("note", "Quick\nNote", "", "journal", 316, 48, wide=False, tall=False, width_override=90)
+        _add("timer", "Timer", "", "timer", 168, 122, wide=True)
+        _add("music_shazam", "Now Playing", "", "toggle_now_playing", 168, 180, wide=True)
+        _add("waveform", "Spotlight", "", "spotlight", 20, 166)
+        _add("contrast", "Dark Mode", "", "theme", 92, 166)
+        _add("screen", "Screen\nSaver", "", "lock", 316, 122, wide=False, tall=True, width_override=90)
+
+        # Zoom / Collaboration & System section
+        _add("video", "New Meeting", "Start Now", "meeting", 20, 294, wide=True, tall=True)
+        _add("video", "Smart\nMeeting", "Join", "meeting", 168, 294, wide=True, tall=True)
+        _add("mic", "New\nRecording", "", "journal", 316, 294, wide=False, tall=True, width_override=90)
+
+        _add("stage_manager", "Stage Manager", "", "toggle_stage_manager", 20, 416, wide=True)
+        _add("mirroring", "Mirroring", "", "toggle_mirroring", 168, 416, wide=True)
+        _add("tahoe_logo", "About OS", "", "about", 316, 416, width_override=90)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        pad = self.pad
+
+        glass = ui.render_glass_pixmap(
+            self.dw, self.dh, radius=30.0,
+            top_color=QColor(218, 236, 255, 178),
+            bottom_color=QColor(186, 214, 246, 168),
+            border_top=QColor(255, 255, 255, 215),
+            border_bottom=QColor(255, 255, 255, 108),
+            sheen_alpha=42,
+            shadow_pad=pad, shadow_alpha=54,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="regular",
+        )
+        p.drawPixmap(0, 0, glass)
+
+        p.setPen(QColor(15, 23, 42, 232))
+        p.setFont(ui.ui_font(10, QFont.Weight.DemiBold))
+        p.drawText(QRectF(pad + 22, pad + 18, 200, 22), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Suggestions")
+        p.drawText(QRectF(pad + 22, pad + 264, 200, 22), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Zoom & System")
+        p.end()
+
+
+class EditPillButton(QWidget):
+    clicked = pyqtSignal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.edit_mode = False
+        self.hovered = False
+        self.setFixedSize(116, 30)
+        ui.set_interactive_cursor(self)
+
+    def enterEvent(self, e) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hovered = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.edit_mode:
+            tc, bc = QColor(252, 254, 255, 240), QColor(235, 244, 255, 224)
+        else:
+            tc, bc = ui.clear_scrim_colors(hovered=self.hovered)
+        glass = ui.render_glass_pixmap(
+            116, 30, radius=15.0,
+            top_color=tc,
+            bottom_color=bc,
+            border_top=QColor(255, 255, 255, 198),
+            border_bottom=QColor(255, 255, 255, 96),
+            sheen_alpha=24, shadow_pad=0, shadow_alpha=0,
+            dpr=self.devicePixelRatioF(),
+        )
+        p.drawPixmap(0, 0, glass)
+        p.setPen(QColor("#0F172A") if self.edit_mode else QColor(255, 255, 255, 248))
+        p.setFont(ui.ui_font(8, QFont.Weight.DemiBold))
+        p.drawText(QRectF(0, 0, 116, 30), Qt.AlignmentFlag.AlignCenter, "Done" if self.edit_mode else "Edit Controls")
+        p.end()
+
+
+class ControlCenter(QWidget):
+    status_ready = pyqtSignal(dict)
+
+    def __init__(self, start_edit: bool = False) -> None:
+        super().__init__()
+        self.setWindowTitle("Tahoe Control Center")
+        ui.apply_overlay_flags(self, layer="top", accepts_focus=True)
+
+        st = ui.load_state()
+        self.edit_mode = bool(start_edit or st.get("control_center_edit", False))
+        self.layout_cfg = dict(st.get("control_center_layout", ui.DEFAULT_CONTROL_CENTER_LAYOUT))
+
+        # Background poll guard
+        self._polling = False
+        self._disp_timer = QTimer(self)
+        self._disp_timer.setSingleShot(True)
+        self._disp_timer.timeout.connect(self._flush_brightness)
+        self._pending_disp = 85
+
+        self._snd_timer = QTimer(self)
+        self._snd_timer.setSingleShot(True)
+        self._snd_timer.timeout.connect(self._flush_volume)
+        self._pending_snd = 60
+
+        # Customization drawer (Image 1)
+        self.drawer = CustomizationDrawer(self)
+        self.drawer.action_triggered.connect(self.handle_drawer_action)
+
+        # Control Center tiles (floating transparently, zero opaque background box!)
+        self.wifi_tile = PillTile("wifi", "Wi-Fi", "Home", "#007AFF", self)
+        self.wifi_tile.clicked.connect(self.toggle_wifi)
+
+        self.bt_tile = CircleGlyphTile("bluetooth", "Bluetooth", "white_toggle", 62, self)
+        self.bt_tile.set_active(True)
+        self.bt_tile.clicked.connect(self.toggle_bt)
+
+        self.air_tile = CircleGlyphTile("airdrop", "AirDrop / KDE Connect", "white_toggle", 62, self)
+        self.air_tile.set_active(bool(st.get("airdrop", True)))
+        self.air_tile.clicked.connect(self.toggle_airdrop)
+
+        self.media_tile = NowPlayingTile(self)
+        self.media_tile.media_action.connect(self.media_cmd)
+        self.media_tile.removed.connect(lambda: self._toggle_layout_key("show_now_playing", False))
+
+        self.focus_tile = PillTile("focus_person", str(st.get("focus_label", "Personal")), "On" if st.get("focus") else "Off", "#C026D3", self)
+        self.focus_tile.set_state("On" if st.get("focus") else "Off", bool(st.get("focus", False)))
+        self.focus_tile.clicked.connect(self.toggle_focus)
+        self.focus_tile.removed.connect(lambda: self._toggle_layout_key("show_focus", False))
+
+        self.stage_tile = CircleGlyphTile("stage_manager", "Stage Manager", "glass_square", 66, self)
+        self.stage_tile.set_active(bool(st.get("stage_manager", False)))
+        self.stage_tile.clicked.connect(self.toggle_stage_manager)
+        self.stage_tile.removed.connect(lambda: self._toggle_layout_key("show_stage_manager", False))
+
+        self.mirror_tile = CircleGlyphTile("mirroring", "Screen Mirroring", "glass_square", 66, self)
+        self.mirror_tile.set_active(bool(st.get("mirroring", False)))
+        self.mirror_tile.clicked.connect(self.toggle_mirroring)
+        self.mirror_tile.removed.connect(lambda: self._toggle_layout_key("show_mirroring", False))
+
+        self.disp_tile = GlassSliderTile("Display", "sun", "sun", initial=78, show_airplay=False, parent=self)
+        self.disp_tile.value_changed.connect(self._schedule_brightness)
+        self.disp_tile.removed.connect(lambda: self._toggle_layout_key("show_display", False))
+
+        self.snd_tile = GlassSliderTile("Sound", "speaker_low", "speaker_high", initial=38, show_airplay=True, parent=self)
+        self.snd_tile.value_changed.connect(self._schedule_volume)
+        self.snd_tile.airplay_clicked.connect(lambda: ui.launch_detached(["systemsettings", "kcm_pulseaudio"]))
+        self.snd_tile.removed.connect(lambda: self._toggle_layout_key("show_sound", False))
+
+        self.quick_tiles = [
+            ("contrast", "Toggle Light / Dark Glass", self.toggle_mode),
+            ("calculator", "Calculator", lambda: (ui.launch_detached(["kcalc"]), self.close())),
+            ("timer", "5 Min Timer (Live Activity)", lambda: (ui.launch_detached(["/usr/local/bin/tahoe-live-activity", "--timer", "5m"]), self.close())),
+            ("capture", "Screenshot (Spectacle)", lambda: (ui.launch_detached(["spectacle"]), self.close())),
+        ]
+        self.q_btns: list[CircleGlyphTile] = []
+        for glyph, tip, fn in self.quick_tiles:
+            b = CircleGlyphTile(glyph, tip, "blue_circle", 66, self)
+            b.clicked.connect(fn)
+            self.q_btns.append(b)
+
+        # Bottom subtle rounded glass sockets matching Image 2
+        self.empty_slots: list[CircleGlyphTile] = [
+            CircleGlyphTile("", "", "empty_slot", 66, self) for _ in range(8)
+        ]
+
+        self.edit_btn = EditPillButton(self)
+        self.edit_btn.clicked.connect(self.toggle_edit_mode)
+
+        self._last_optics = ui.get_optics()
+        self.status_ready.connect(self._apply_status)
+        self._relayout()
+
+        # Async status poll (only while visible, 4s cadence, never blocks UI!)
+        QTimer.singleShot(150, self.refresh_status_async)
+        self.poll_timer = QTimer(self)
+        self.poll_timer.timeout.connect(self.refresh_status_async)
+        self.poll_timer.start(4000)
+
+    def apply_blur_region(self) -> None:
+        """Ask KWin compositor to blur ONLY behind each floating glass tile (real live blur!)."""
+        rects: list[tuple[int, int, int, int, int]] = []
+        if self.edit_mode and self.drawer.isVisible():
+            rects.append((self.drawer.x() + 10, self.drawer.y() + 10, self.drawer.dw, self.drawer.dh, 30))
+        for w, pad, rx, ry, rad in [
+            (self.wifi_tile, 6, 142, 64, 32),
+            (self.bt_tile, 6, 62, 62, 31),
+            (self.air_tile, 6, 62, 62, 31),
+            (self.media_tile, 6, 144, 140, 26),
+            (self.focus_tile, 6, 142, 64, 32),
+            (self.stage_tile, 6, 66, 66, 22),
+            (self.mirror_tile, 6, 66, 66, 22),
+            (self.disp_tile, 6, 296, 66, 24),
+            (self.snd_tile, 6, 296, 66, 24),
+        ]:
+            if w.isVisible():
+                rects.append((w.x() + pad, w.y() + pad, rx, ry, rad))
+        for b in self.q_btns:
+            if b.isVisible():
+                rects.append((b.x() + 6, b.y() + 6, 66, 66, 33))
+        if self.edit_mode:
+            for s in self.empty_slots:
+                if s.isVisible():
+                    rects.append((s.x() + 6, s.y() + 6, 66, 66, 33))
+        ui.enable_blur_rects(self, rects)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        ui.clear_transparent(p)
+        p.end()
+
+    def _relayout(self) -> None:
+        drawer_gap = 18
+        drawer_w = self.drawer.width() if self.edit_mode else 0
+        self.drawer.setVisible(self.edit_mode)
+        if self.edit_mode:
+            self.drawer.move(0, 8)
+
+        x0 = (drawer_w + drawer_gap) if self.edit_mode else 0
+        y = 4
+        gap = 8
+
+        # Row 1: Wi-Fi + BT/AirDrop (left, cleanly separated '-' badges) | Now Playing (right)
+        self.wifi_tile.move(x0, y)
+        self.bt_tile.move(x0, y + 72)
+        self.air_tile.move(x0 + 78, y + 72)
+
+        show_media = bool(self.layout_cfg.get("show_now_playing", True))
+        self.media_tile.setVisible(show_media)
+        if show_media:
+            self.media_tile.move(x0 + 148 + gap - 4, y)
+        y += 144 + gap
+
+        # Row 2: Focus pill + Stage Manager + Screen Mirroring
+        show_focus = bool(self.layout_cfg.get("show_focus", True))
+        show_stage = bool(self.layout_cfg.get("show_stage_manager", True))
+        show_mirror = bool(self.layout_cfg.get("show_mirroring", True))
+        self.focus_tile.setVisible(show_focus)
+        self.stage_tile.setVisible(show_stage)
+        self.mirror_tile.setVisible(show_mirror)
+        if show_focus or show_stage or show_mirror:
+            if show_focus:
+                self.focus_tile.move(x0, y)
+            if show_stage:
+                self.stage_tile.move(x0 + 148 + 4, y - 1)
+            if show_mirror:
+                self.mirror_tile.move(x0 + 148 + 4 + 74, y - 1)
+            y += 70 + gap
+
+        # Row 3: Display slider
+        show_disp = bool(self.layout_cfg.get("show_display", True))
+        self.disp_tile.setVisible(show_disp)
+        if show_disp:
+            self.disp_tile.move(x0, y)
+            y += 72 + gap
+
+        # Row 4: Sound slider
+        show_snd = bool(self.layout_cfg.get("show_sound", True))
+        self.snd_tile.setVisible(show_snd)
+        if show_snd:
+            self.snd_tile.move(x0, y)
+            y += 72 + gap
+
+        # Row 5: 4 circular quick toggles
+        for idx, b in enumerate(self.q_btns):
+            b.move(x0 + idx * 76, y)
+        y += 76 + 6
+
+        # Row 6: Empty circular sockets ONLY in Edit Mode (or explicitly enabled) -> compact <=540px normal height!
+        show_empty = bool(self.edit_mode or self.layout_cfg.get("show_empty_slots", False))
+        for idx, s in enumerate(self.empty_slots):
+            s.setVisible(show_empty)
+            if show_empty:
+                s.move(x0 + (idx % 4) * 76, y + (idx // 4) * 74)
+        if show_empty:
+            y += 150 + 6
+
+        self.edit_btn.edit_mode = self.edit_mode
+        self.edit_btn.move(x0 + (308 - self.edit_btn.width()) // 2, y)
+        y += 38
+
+        for w in [
+            self.wifi_tile, self.bt_tile, self.air_tile, self.media_tile,
+            self.focus_tile, self.stage_tile, self.mirror_tile,
+            self.disp_tile, self.snd_tile, *self.q_btns,
+        ]:
+            w.edit_mode = self.edit_mode
+            w.update()
+
+        total_w = x0 + 312
+        total_h = max(y, self.drawer.height() + 18 if self.edit_mode else 0)
+        self.setFixedSize(total_w, total_h)
+        if not ui.has_native_glass():
+            self.position_top_right()
+        else:
+            QTimer.singleShot(0, self.apply_blur_region)
+
+    def position_top_right(self) -> None:
+        ui.place_window(self, "top_right", margin_x=14, margin_y=12, top_bar_min=42)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not ui.set_layer_shell(
+            self,
+            layer=ui.LAYER_OVERLAY,
+            anchors=ui.ANCHOR_TOP | ui.ANCHOR_RIGHT,
+            margin_top=10, margin_right=12,
+            keyboard_mode=ui.KB_ON_DEMAND,
+            exclusive_zone=0,
+            scope="tahoe-control-center",
+        ):
+            self.position_top_right()
+            ui.skip_taskbar(self)
+        QTimer.singleShot(0, self.apply_blur_region)
+
+    def toggle_edit_mode(self) -> None:
+        self.edit_mode = not self.edit_mode
+        ui.save_state({"control_center_edit": self.edit_mode})
+        self._relayout()
+
+    def _toggle_layout_key(self, key: str, val: bool) -> None:
+        self.layout_cfg[key] = val
+        ui.save_state({"control_center_layout": self.layout_cfg})
+        self._relayout()
+
+    def handle_drawer_action(self, action: str) -> None:
+        if action == "toggle_now_playing":
+            self._toggle_layout_key("show_now_playing", not self.layout_cfg.get("show_now_playing", True))
+        elif action == "toggle_stage_manager":
+            self._toggle_layout_key("show_stage_manager", not self.layout_cfg.get("show_stage_manager", True))
+        elif action == "toggle_mirroring":
+            self._toggle_layout_key("show_mirroring", not self.layout_cfg.get("show_mirroring", True))
+        elif action == "theme":
+            self.toggle_mode()
+        elif action == "capture":
+            ui.launch_detached(["spectacle"])
+            self.close()
+        elif action == "journal":
+            ui.launch_detached(["/usr/local/bin/tahoe-journal"])
+            self.close()
+        elif action == "shortcuts":
+            ui.launch_detached(["/usr/local/bin/tahoe-shortcuts"])
+            self.close()
+        elif action == "spotlight":
+            ui.launch_detached(["/usr/local/bin/tahoe-spotlight"])
+            self.close()
+        elif action == "timer":
+            ui.launch_detached(["/usr/local/bin/tahoe-live-activity", "--timer", "5m"])
+            self.close()
+        elif action == "about":
+            ui.launch_detached(["/usr/local/bin/tahoe-about"])
+            self.close()
+        elif action == "lock":
+            ui.run_cmd_async(["loginctl", "lock-session"])
+            self.close()
+        elif action == "meeting":
+            ui.launch_detached(["xdg-open", "https://meet.new"])
+            self.close()
+
+    def refresh_status_async(self) -> None:
+        if self._polling or ui.is_offscreen() or not self.isVisible():
+            return
+        self._polling = True
+
+        def _worker() -> None:
+            data: dict = {}
+            try:
+                wifi_on = ui.run_cmd(["nmcli", "radio", "wifi"]).lower() == "enabled"
+                ssid = "Off"
+                if wifi_on:
+                    ssid = "Connected"
+                    for line in ui.run_cmd(["nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"]).splitlines():
+                        if line.startswith("yes:"):
+                            ssid = line.split(":", 1)[1] or "Connected"
+                            break
+                data["wifi"] = (wifi_on, ssid)
+
+                bt_out = ui.run_cmd(["bluetoothctl", "show"])
+                data["bt"] = "Powered: yes" in bt_out
+
+                # Volume (wpctl -> pactl -> amixer fallback)
+                vol = None
+                vol_out = ui.run_cmd(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+                if vol_out.startswith("Volume:"):
+                    parts = vol_out.split()
+                    if len(parts) >= 2:
+                        vol = int(round(float(parts[1]) * 100))
+                if vol is None:
+                    p_out = ui.run_cmd(["pactl", "get-sink-volume", "@DEFAULT_SINK@"])
+                    if "%" in p_out:
+                        token = [t for t in p_out.split() if t.endswith("%")][0]
+                        vol = int(token.rstrip("%"))
+                if vol is not None:
+                    data["volume"] = max(0, min(100, vol))
+
+                # Brightness (brightnessctl -> kscreen-doctor fallback)
+                br = None
+                br_raw = ui.run_cmd(["brightnessctl", "-m"])
+                if br_raw and "," in br_raw:
+                    fields = br_raw.split(",")
+                    if len(fields) >= 4 and fields[3].endswith("%"):
+                        br = int(fields[3].rstrip("%"))
+                if br is not None:
+                    data["brightness"] = max(10, min(100, br))
+
+                # MPRIS media
+                title = ui.run_cmd(["playerctl", "metadata", "title"])
+                artist = ui.run_cmd(["playerctl", "metadata", "artist"])
+                status = ui.run_cmd(["playerctl", "status"]).lower()
+                art = ui.run_cmd(["playerctl", "metadata", "mpris:artUrl"])
+                if art.startswith("file://"):
+                    art = art[7:]
+                data["media"] = (title, artist, status == "playing", art)
+            except Exception:
+                pass
+            self._polling = False
+            self.status_ready.emit(data)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_status(self, data: dict) -> None:
+        if "wifi" in data:
+            on, ssid = data["wifi"]
+            self.wifi_tile.set_state(ssid, on)
+        if "bt" in data:
+            self.bt_tile.set_active(bool(data["bt"]))
+        if "volume" in data:
+            self.snd_tile.set_value_silent(int(data["volume"]))
+        if "brightness" in data:
+            self.disp_tile.set_value_silent(int(data["brightness"]))
+        if "media" in data:
+            title, artist, playing, art = data["media"]
+            self.media_tile.set_track(title, artist, playing, art)
+
+    def toggle_wifi(self) -> None:
+        new_on = not self.wifi_tile.active
+        self.wifi_tile.set_state("Turning on…" if new_on else "Off", new_on)
+        ui.run_cmd_async(["nmcli", "radio", "wifi", "on" if new_on else "off"], on_done=lambda _: QTimer.singleShot(500, self.refresh_status_async))
+
+    def toggle_bt(self) -> None:
+        new_on = not self.bt_tile.active
+        self.bt_tile.set_active(new_on)
+        ui.run_cmd_async(["bluetoothctl", "power", "on" if new_on else "off"], on_done=lambda _: QTimer.singleShot(500, self.refresh_status_async))
+
+    def toggle_airdrop(self) -> None:
+        new_val = not self.air_tile.active
+        self.air_tile.set_active(new_val)
+        ui.save_state({"airdrop": new_val})
+        if new_val:
+            ui.launch_detached(["kdeconnect-app"])
+
+    def toggle_focus(self) -> None:
+        new_val = not self.focus_tile.active
+        self.focus_tile.set_state("On" if new_val else "Off", new_val)
+        ui.save_state({"focus": new_val})
+        if new_val:
+            ui.run_cmd_async([
+                "qdbus6", "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                "org.kde.NotificationManager.Inhibit", "TahoeFocus", "Focus mode enabled", "{}",
+            ])
+
+    def toggle_stage_manager(self) -> None:
+        new_val = not self.stage_tile.active
+        self.stage_tile.set_active(new_val)
+        ui.save_state({"stage_manager": new_val})
+        ui.run_cmd_async(["qdbus6", "org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component.invokeShortcut", "Overview"])
+
+    def toggle_mirroring(self) -> None:
+        new_val = not self.mirror_tile.active
+        self.mirror_tile.set_active(new_val)
+        ui.save_state({"mirroring": new_val})
+        ui.launch_detached(["systemsettings", "kcm_kscreen"])
+
+    def toggle_mode(self) -> None:
+        ui.run_cmd_async(["/usr/local/bin/tahoe-appearance-mode", "toggle"], timeout=6.0)
+
+    def _schedule_brightness(self, val: int) -> None:
+        self._pending_disp = max(10, min(100, val))
+        self._disp_timer.start(60)
+
+    def _flush_brightness(self) -> None:
+        pct = self._pending_disp
+        def _worker() -> None:
+            out = ui.run_cmd(["brightnessctl", "set", f"{pct}%"])
+            if not out:
+                # VM fallback via xrandr software brightness
+                ui.run_cmd(["sh", "-c", f"xrandr --listmonitors 2>/dev/null | awk 'NR>1{{print $4}}' | head -n1 | xargs -r -I{{}} xrandr --output {{}} --brightness {pct / 100.0:.2f}"])
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _schedule_volume(self, val: int) -> None:
+        self._pending_snd = max(0, min(100, val))
+        self._snd_timer.start(50)
+
+    def _flush_volume(self) -> None:
+        pct = self._pending_snd
+        def _worker() -> None:
+            res = ui.run_cmd(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct / 100.0:.2f}"])
+            if res == "":
+                ui.run_cmd(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"])
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def media_cmd(self, action: str) -> None:
+        ui.run_cmd_async(["playerctl", action], on_done=lambda _: QTimer.singleShot(250, self.refresh_status_async))
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            ui.animate_close(self, quit_app=True)
+        super().keyPressEvent(event)
+
+
+def main() -> int:
+    ui.ensure_overlay_platform()
+    app = QApplication(sys.argv)
+    app.setApplicationName("Tahoe Control Center")
+    start_edit = "--edit" in sys.argv
+    if ui.send_single_instance_msg("control-center", "edit" if start_edit else "toggle"):
+        return 0
+    win = ControlCenter(start_edit=start_edit)
+
+    def _on_ipc(msg: str) -> None:
+        if msg == "edit":
+            win.toggle_edit_mode()
+        else:
+            ui.animate_close(win, quit_app=True)
+
+    _ipc = ui.SingleInstanceServer("control-center", _on_ipc)
+    ui.set_layer_shell(
+        win,
+        layer=ui.LAYER_OVERLAY,
+        anchors=ui.ANCHOR_TOP | ui.ANCHOR_RIGHT,
+        margin_top=10, margin_right=12,
+        keyboard_mode=ui.KB_ON_DEMAND,
+        exclusive_zone=0,
+        scope="tahoe-control-center",
+    )
+    ui.animate_open(win, 280)
+    rc = app.exec()
+    _ipc.close()
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Game Overlay
+Comment=TahoeOS 26 floating Game HUD with live CPU/RAM stats and controller status
+Exec=/usr/local/bin/tahoe-game-overlay
+Icon=input-gaming
+Categories=Game;Utility;
+Terminal=false

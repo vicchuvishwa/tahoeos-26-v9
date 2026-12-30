@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <clipPath id="sqClip">
+      <path d="M64 4 C106 4 124 22 124 64 C124 106 106 124 64 124 C22 124 4 106 4 64 C4 22 22 4 64 4 Z"/>
+    </clipPath>
+    <linearGradient id="core" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.32"/>
+      <stop offset="50%" stop-color="#007AFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0039B2" stop-opacity="0.38"/>
+    </linearGradient>
+    <linearGradient id="topSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="40%" stop-color="#BAE6FD" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="fresnelRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.94"/>
+      <stop offset="25%" stop-color="#9AD5FC" stop-opacity="0.62"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.14"/>
+      <stop offset="78%" stop-color="#BAE6FD" stop-opacity="0.54"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.76"/>
+    </linearGradient>
+    <linearGradient id="prism" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.36"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#93C5FD" stop-opacity="0.30"/>
+    </linearGradient>
+    <radialGradient id="causticPool" cx="74%" cy="80%" r="48%">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#7DD3FC" stop-opacity="0.0"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#sqClip)">
+    <path d="M64 4 C106 4 124 22 124 64 C124 106 106 124 64 124 C22 124 4 106 4 64 C4 22 22 4 64 4 Z" fill="url(#core)"/>
+    <ellipse cx="64" cy="24" rx="58" ry="29" fill="url(#topSheen)"/>
+    <path d="M64 4 C106 4 124 22 124 64 C124 106 106 124 64 124 C22 124 4 106 4 64 C4 22 22 4 64 4 Z" fill="url(#causticPool)"/>
+    <path d="M64 8.5 C103 8.5 119.5 25 119.5 64 C119.5 103 103 119.5 64 119.5 C25 119.5 8.5 103 8.5 64 C8.5 25 25 8.5 64 8.5 Z" fill="none" stroke="url(#prism)" stroke-width="3.2"/>
+  </g>
+  <path d="M64 4.8 C105.4 4.8 123.2 22.6 123.2 64 C123.2 105.4 105.4 123.2 64 123.2 C22.6 123.2 4.8 105.4 4.8 64 C4.8 22.6 22.6 4.8 64 4.8 Z" fill="none" stroke="url(#fresnelRim)" stroke-width="2.0"/>
+</svg>

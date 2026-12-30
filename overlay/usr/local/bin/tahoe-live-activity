@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""TahoeOS 26 Live Activities — compact top-bar capsule pill expanding into frosted activity card (Image 1)."""
+from __future__ import annotations
+
+import re
+import sys
+
+sys.path.insert(0, "/usr/local/lib/tahoe")
+import tahoe_ui as ui
+
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer
+from PyQt6.QtGui import QColor, QCursor, QFont, QGuiApplication, QLinearGradient, QPainter, QPen
+from PyQt6.QtWidgets import QApplication, QWidget
+
+
+def _parse_duration(spec: str) -> int:
+    s = spec.strip().lower()
+    m = re.fullmatch(r"(\d+)\s*([smh]?)", s)
+    if not m:
+        return 300
+    val = int(m.group(1))
+    unit = m.group(2)
+    if unit == "h":
+        return val * 3600
+    if unit == "m":
+        return val * 60
+    return val
+
+
+class LiveActivity(QWidget):
+    """Floating top-bar pill that smoothly expands into Image 1's 'Heading your way' / Timer / Media card."""
+
+    def __init__(
+        self,
+        expanded: bool = False,
+        timer_secs: int = 0,
+        title: str = "Heading your way",
+        subtitle: str = "Live Activity · Ready",
+        progress: float = 0.68,
+    ) -> None:
+        super().__init__()
+        self.setWindowTitle("Tahoe Live Activity")
+        ui.apply_overlay_flags(self, layer="top", accepts_focus=False)
+
+        self.expanded = expanded
+        self.total_secs = timer_secs if timer_secs > 0 else 0
+        self.remaining_secs = timer_secs if timer_secs > 0 else 0
+        self.title = title if not timer_secs else "Focus Timer"
+        self.subtitle = subtitle if not timer_secs else f"{timer_secs // 60} min session active"
+        self.progress = max(0.0, min(1.0, progress))
+        self.paused = False
+
+        self.pill_w, self.pill_h = 112, 32
+        self.card_w, self.card_h = 336, 112
+        self.pad = 10
+
+        self._anim = QPropertyAnimation(self, b"geometry", self)
+        self._anim.setDuration(360)
+        curve = QEasingCurve(QEasingCurve.Type.OutBack)
+        curve.setOvershoot(0.9)
+        self._anim.setEasingCurve(curve)
+
+        ui.set_interactive_cursor(self)
+        self._tick_timer = QTimer(self)
+        self._tick_timer.timeout.connect(self._tick)
+        if self.total_secs > 0:
+            self._tick_timer.start(1000)
+
+        self._apply_geometry(animate=False)
+
+    def _target_rect(self) -> tuple[int, int, int, int]:
+        w = (self.card_w if self.expanded else self.pill_w) + self.pad * 2
+        h = (self.card_h if self.expanded else self.pill_h) + self.pad * 2
+        left, top, sw, _sh = ui.get_screen_bounds(self)
+        x = max(left, min(left + (sw - w) // 2, left + max(0, sw - w)))
+        y = top + 36
+        return (x, y, w, h)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not ui.set_layer_shell(
+            self,
+            layer=ui.LAYER_TOP,
+            anchors=ui.ANCHOR_TOP,
+            margin_top=6,
+            keyboard_mode=ui.KB_NONE,
+            exclusive_zone=0,
+            scope="tahoe-live-activity",
+        ):
+            self._apply_geometry(animate=False)
+            ui.skip_taskbar(self)
+        QTimer.singleShot(0, self._sync_blur)
+
+    def _sync_blur(self) -> None:
+        w = self.card_w if self.expanded else self.pill_w
+        h = self.card_h if self.expanded else self.pill_h
+        ui.enable_blur_behind(self, (self.pad, self.pad, w, h, h // 2 if not self.expanded else 26))
+
+    def _apply_geometry(self, animate: bool = True) -> None:
+        x, y, w, h = self._target_rect()
+        if animate and not ui.is_offscreen():
+            self._anim.stop()
+            self._anim.setStartValue(self.geometry())
+            self._anim.setEndValue(QRectF(x, y, w, h).toRect())
+            self._anim.start()
+        else:
+            self.setGeometry(x, y, w, h)
+        self.update()
+
+    def _badge_text(self) -> str:
+        if self.total_secs > 0:
+            m, s = divmod(max(0, self.remaining_secs), 60)
+            return f"{m}:{s:02d}"
+        return "1 min"
+
+    def _tick(self) -> None:
+        if self.paused or self.total_secs <= 0:
+            return
+        if self.remaining_secs > 0:
+            self.remaining_secs -= 1
+            self.progress = 1.0 - (self.remaining_secs / max(1, self.total_secs))
+            self.subtitle = f"Remaining: {self._badge_text()}"
+            if self.remaining_secs == 0:
+                self.title = "Timer Complete"
+                self.subtitle = "Click to dismiss"
+                self.expanded = True
+                self._apply_geometry(animate=True)
+            self.update()
+
+    def mouseReleaseEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.RightButton:
+            self.close()
+            return
+        if self.expanded and e.position().x() > self.width() - 46 and e.position().y() < 46:
+            self.close()
+            return
+        if self.expanded and self.total_secs > 0 and e.position().x() > self.width() - 96 and e.position().y() > self.height() - 48:
+            self.paused = not self.paused
+            self.subtitle = "Paused" if self.paused else f"Remaining: {self._badge_text()}"
+            self.update()
+            return
+        self.expanded = not self.expanded
+        self._apply_geometry(animate=True)
+        QTimer.singleShot(0, self._sync_blur)
+        QTimer.singleShot(230, self._sync_blur)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        ui.clear_transparent(p)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        pad = self.pad
+
+        if not self.expanded:
+            w, h = self.pill_w, self.pill_h
+            glass = ui.render_glass_pixmap(
+                w, h, radius=h / 2.0,
+                top_color=QColor(18, 92, 188, 96),
+                bottom_color=QColor(8, 62, 148, 84),
+                border_top=QColor(255, 255, 255, 210),
+                border_bottom=QColor(255, 255, 255, 110),
+                sheen_alpha=42, shadow_pad=pad, shadow_alpha=44,
+                dpr=self.devicePixelRatioF(),
+                widget=self, variant="clear",
+            )
+            p.drawPixmap(0, 0, glass)
+            ui.draw_glyph(p, "timer" if self.total_secs > 0 else "waveform", QRectF(pad + 12, pad + 8, 16, 16), QColor("#38BDF8"), stroke=2.0)
+            p.setPen(QColor(255, 255, 255, 248))
+            p.setFont(ui.ui_font(9, QFont.Weight.DemiBold))
+            p.drawText(QRectF(pad + 30, pad, w - 40, h), Qt.AlignmentFlag.AlignCenter, self._badge_text())
+            p.end()
+            return
+
+        # Expanded frosted white card matching Image 1's Live Activities card
+        w, h = self.card_w, self.card_h
+        glass = ui.render_glass_pixmap(
+            w, h, radius=26.0,
+            top_color=QColor(250, 253, 255, 214),
+            bottom_color=QColor(232, 242, 255, 198),
+            border_top=QColor(255, 255, 255, 252),
+            border_bottom=QColor(200, 220, 245, 180),
+            sheen_alpha=46, shadow_pad=pad, shadow_alpha=54,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="regular",
+        )
+        p.drawPixmap(0, 0, glass)
+
+        # Tiny status eyebrow
+        p.setPen(QColor("#64748B"))
+        p.setFont(ui.ui_font(8, QFont.Weight.DemiBold))
+        p.drawText(QRectF(pad + 18, pad + 13, 180, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Tahoe Live Activity")
+
+        # Main title + subtitle
+        p.setPen(QColor("#0F172A"))
+        p.setFont(ui.ui_font(12, QFont.Weight.Bold))
+        p.drawText(QRectF(pad + 18, pad + 29, 230, 22), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.title)
+
+        p.setPen(QColor("#334155"))
+        p.setFont(ui.ui_font(9, QFont.Weight.Medium))
+        p.drawText(QRectF(pad + 18, pad + 51, 220, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.subtitle)
+
+        # Right avatar/status circle badge
+        badge = QRectF(pad + w - 58, pad + 22, 40, 40)
+        bg = QLinearGradient(badge.topLeft(), badge.bottomRight())
+        bg.setColorAt(0.0, QColor("#38BDF8"))
+        bg.setColorAt(1.0, QColor("#2563EB"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(bg)
+        p.drawEllipse(badge)
+        ui.draw_glyph(p, "timer" if self.total_secs > 0 else "send", badge.adjusted(9, 9, -9, -9), QColor("#FFFFFF"), stroke=2.0)
+
+        # Sleek green-to-blue progress bar matching Image 1
+        bx, by, bw, bh = pad + 18, pad + h - 26, w - 36, 7
+        p.setBrush(QColor(15, 23, 42, 26))
+        p.drawRoundedRect(QRectF(bx, by, bw, bh), 3.5, 3.5)
+        fill_w = max(8.0, bw * self.progress)
+        pg = QLinearGradient(bx, 0, bx + fill_w, 0)
+        pg.setColorAt(0.0, QColor("#22C55E"))
+        pg.setColorAt(1.0, QColor("#007AFF"))
+        p.setBrush(pg)
+        p.drawRoundedRect(QRectF(bx, by, fill_w, bh), 3.5, 3.5)
+
+        # Moving progress dot
+        dx = bx + fill_w
+        p.setPen(QPen(QColor("#FFFFFF"), 2.0))
+        p.setBrush(QColor("#16A34A"))
+        p.drawEllipse(QRectF(dx - 6, by - 2.5, 12, 12))
+
+        p.end()
+
+
+def _arg_val(flag: str, default: str = "") -> str:
+    if flag in sys.argv:
+        i = sys.argv.index(flag)
+        if i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return default
+
+
+def main() -> int:
+    ui.ensure_overlay_platform()
+    app = QApplication(sys.argv)
+    app.setApplicationName("Tahoe Live Activity")
+    if ui.send_single_instance_msg("live-activity", "toggle"):
+        return 0
+    expanded = "--expanded" in sys.argv
+    timer_spec = _arg_val("--timer", "")
+    timer_secs = _parse_duration(timer_spec) if timer_spec else 0
+    title = _arg_val("--title", "Heading your way")
+    subtitle = _arg_val("--subtitle", "Alex · Arriving in 1 min")
+    prog_raw = _arg_val("--progress", "0.72")
+    try:
+        progress = float(prog_raw)
+    except Exception:
+        progress = 0.72
+    w = LiveActivity(expanded=expanded, timer_secs=timer_secs, title=title, subtitle=subtitle, progress=progress)
+    _ipc = ui.SingleInstanceServer("live-activity", lambda _m: ui.animate_close(w, quit_app=True))
+    ui.set_layer_shell(
+        w,
+        layer=ui.LAYER_TOP,
+        anchors=ui.ANCHOR_TOP,
+        margin_top=6,
+        keyboard_mode=ui.KB_NONE,
+        exclusive_zone=0,
+        scope="tahoe-live-activity",
+    )
+    ui.animate_open(w, 160)
+    rc = app.exec()
+    _ipc.close()
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

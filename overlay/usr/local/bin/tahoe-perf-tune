@@ -1,0 +1,433 @@
+#!/usr/bin/env bash
+# TahoeOS 26 VM & hardware smoothness auto-tuner
+# Supports: --boot | --session | --zram | --probe | --status | --verify-cursor | --fix-cursor | --help
+set -euo pipefail
+
+CACHE_ENV="/run/tahoe-perf.env"
+
+detect_virt() {
+  local v="none"
+  if command -v systemd-detect-virt >/dev/null 2>&1; then
+    v="$(systemd-detect-virt 2>/dev/null || echo none)"
+  fi
+  if [[ "${v}" == "none" && -r /sys/class/dmi/id/product_name ]]; then
+    local prod
+    prod="$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_name 2>/dev/null || true)"
+    case "${prod}" in
+      *virtualbox*) v="oracle" ;;
+      *vmware*) v="vmware" ;;
+      *qemu*|*kvm*) v="qemu" ;;
+    esac
+  fi
+  echo "${v}"
+}
+
+detect_gpu_driver() {
+  local drv="unknown" link
+  for link in /sys/class/drm/card[0-9]/device/driver; do
+    if [[ -L "${link}" ]]; then
+      drv="$(basename "$(readlink -f "${link}")" 2>/dev/null || echo unknown)"
+      break
+    fi
+  done
+  echo "${drv}"
+}
+
+probe_env() {
+  local virt is_vm=0 gpu_drv has_3d=0 sw_render=0 profile="gpu"
+  virt="$(detect_virt)"
+  case "${virt}" in
+    oracle|vmware|qemu|kvm|virtualbox|bochs|microsoft|xen) is_vm=1 ;;
+  esac
+
+  gpu_drv="$(detect_gpu_driver)"
+
+  if ls /dev/dri/renderD* >/dev/null 2>&1; then
+    has_3d=1
+  fi
+
+  if [[ "${TAHOE_FORCE_SW_RENDER:-0}" == "1" || "${has_3d}" -eq 0 ]]; then
+    sw_render=1
+  elif [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]] && command -v glxinfo >/dev/null 2>&1; then
+    local gl_info=""
+    if command -v timeout >/dev/null 2>&1; then
+      gl_info="$(timeout 2 glxinfo -B 2>/dev/null || true)"
+    else
+      gl_info="$(glxinfo -B 2>/dev/null || true)"
+    fi
+    if [[ -n "${gl_info}" ]] && echo "${gl_info}" | grep -qiE "llvmpipe|softpipe|Accelerated:[[:space:]]*no"; then
+      sw_render=1
+    fi
+  fi
+
+  if [[ "${is_vm}" -eq 1 || "${sw_render}" -eq 1 ]]; then
+    profile="smooth"
+  else
+    profile="gpu"
+  fi
+
+  printf 'TAHOE_VIRT=%q\n' "${virt}"
+  printf 'TAHOE_IS_VM=%q\n' "${is_vm}"
+  printf 'TAHOE_GPU_DRIVER=%q\n' "${gpu_drv}"
+  printf 'TAHOE_HAS_3D=%q\n' "${has_3d}"
+  printf 'TAHOE_SW_RENDER=%q\n' "${sw_render}"
+  printf 'TAHOE_PROFILE=%q\n' "${profile}"
+}
+
+ensure_zram() {
+  if grep -q 'zram' /proc/swaps 2>/dev/null; then
+    return 0
+  fi
+  if ! command -v zramctl >/dev/null 2>&1; then
+    return 0
+  fi
+  modprobe zram 2>/dev/null || true
+  if [[ ! -e /dev/zram0 && ! -e /sys/class/zram-control ]]; then
+    return 0
+  fi
+  local size_mb dev
+  size_mb="$(awk '/MemTotal/{mb=int($2/1024/2); if(mb<512) mb=512; if(mb>4096) mb=4096; print mb}' /proc/meminfo)"
+  dev="$(zramctl --find --size "${size_mb}M" --algorithm zstd 2>/dev/null || zramctl --find --size "${size_mb}M" 2>/dev/null || true)"
+  if [[ -n "${dev}" ]]; then
+    mkswap -L tahoe-zram "${dev}" >/dev/null 2>&1 && swapon -p 100 "${dev}" >/dev/null 2>&1 || true
+  fi
+}
+
+pick_safe_cursor_theme() {
+  local want="MacTahoe-cursors"
+  if [[ "${TAHOE_SAFE_CURSOR:-0}" == "1" && -d /usr/share/icons/breeze_cursors ]]; then
+    echo "breeze_cursors"
+    return 0
+  fi
+  if [[ -d /usr/share/icons/breeze_cursors ]]; then
+    local shape
+    for shape in left_ptr default pointer hand2 text xterm arrow; do
+      if [[ ! -e "/usr/share/icons/MacTahoe-cursors/cursors/${shape}" ]]; then
+        echo "breeze_cursors"
+        return 0
+      fi
+    done
+    # Guard against broken cursors_scalable dirs (metadata.json with missing .svg -> invisible cursor!)
+    if [[ -d /usr/share/icons/MacTahoe-cursors/cursors_scalable ]]; then
+      local sdir sname
+      for sdir in /usr/share/icons/MacTahoe-cursors/cursors_scalable/*; do
+        [[ -d "${sdir}" ]] || continue
+        sname="$(basename "${sdir}")"
+        if [[ -f "${sdir}/metadata.json" && ! -f "${sdir}/${sname}.svg" ]]; then
+          echo "breeze_cursors"
+          return 0
+        fi
+      done
+    fi
+  fi
+  echo "${want}"
+}
+
+start_vbox_session_clients() {
+  # On PURE_WAYLAND (Plasma 6.8), VBoxClient --seamless / --draganddrop skip as
+  # unsupported and VBoxClient --vmsvga-session fails with:
+  #   "Error: dcm monitor cannot open X Display" + VERR_TIMEOUT
+  # while spawning a DUPLICATE VBoxDRMClient (seen in live tahoev1 VBox.log!).
+  # Therefore on Wayland ONLY keep one VBoxClient --clipboard and at most one VBoxDRMClient.
+  if [[ "${XDG_SESSION_TYPE:-}" == "wayland" || -n "${WAYLAND_DISPLAY:-}" ]]; then
+    if command -v VBoxClient >/dev/null 2>&1 && ! pgrep -f 'VBoxClient --clipboard' >/dev/null 2>&1; then
+      VBoxClient --clipboard >/dev/null 2>&1 &
+    fi
+    if command -v VBoxDRMClient >/dev/null 2>&1 && ! pgrep -x VBoxDRMClient >/dev/null 2>&1; then
+      VBoxDRMClient >/dev/null 2>&1 &
+    fi
+    return 0
+  fi
+
+  if ! command -v VBoxClient >/dev/null 2>&1 || [[ -z "${DISPLAY:-}" ]]; then
+    return 0
+  fi
+  if ! pgrep -f 'VBoxClient --clipboard' >/dev/null 2>&1; then
+    VBoxClient --clipboard >/dev/null 2>&1 &
+  fi
+  if ! pgrep -f 'VBoxClient --draganddrop' >/dev/null 2>&1; then
+    VBoxClient --draganddrop >/dev/null 2>&1 &
+  fi
+  if ! pgrep -f 'VBoxClient --vmsvga' >/dev/null 2>&1; then
+    VBoxClient --vmsvga >/dev/null 2>&1 &
+  fi
+  if ! pgrep -f 'VBoxClient --seamless' >/dev/null 2>&1; then
+    VBoxClient --seamless >/dev/null 2>&1 &
+  fi
+}
+
+apply_cursor_guardrails() {
+  local cursor_theme
+  cursor_theme="$(pick_safe_cursor_theme)"
+  if command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwriteconfig6 --file kcminputrc --group Mouse --key cursorTheme "${cursor_theme}"
+    kwriteconfig6 --file kcminputrc --group Mouse --key cursorSize "24"
+    # Never let KWin hide the cursor on typing/click inside a VM
+    kwriteconfig6 --file kwinrc --group Plugins --key hidecursorEnabled "false"
+    kwriteconfig6 --file kwinrc --group Plugins --key shakecursorEnabled "false"
+  fi
+  if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    XCURSOR_THEME="${cursor_theme}" XCURSOR_SIZE=24 \
+      dbus-update-activation-environment --systemd XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1 || true
+  fi
+}
+
+write_vm_systemd_user_env() {
+  # Guarantees plasma-kwin_wayland.service receives software-cursor & VMSVGA DRM
+  # guardrails on Arch Plasma 6.8 even before login scripts execute.
+  local target_dir="/home/tahoe/.config/environment.d"
+  mkdir -p "${target_dir}" 2>/dev/null || return 0
+  cat > "${target_dir}/90-tahoe-vm-cursor.conf" <<'ENVEOF'
+KWIN_FORCE_SW_CURSOR=1
+KWIN_DRM_NO_AMS=1
+KWIN_DRM_USE_MODIFIERS=0
+KWIN_DRM_NO_DIRECT_SCANOUT=1
+KWIN_NO_VRR=1
+WLR_NO_HARDWARE_CURSORS=1
+ENVEOF
+  chown -R 1000:1000 "${target_dir}" 2>/dev/null || true
+}
+
+disable_baloo_indexing() {
+  if command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwriteconfig6 --file baloofilerc --group "Basic Settings" --key "Indexing-Enabled" "false"
+  fi
+  if command -v balooctl6 >/dev/null 2>&1; then
+    balooctl6 suspend >/dev/null 2>&1 || true
+    balooctl6 disable >/dev/null 2>&1 || true
+  elif command -v balooctl >/dev/null 2>&1; then
+    balooctl suspend >/dev/null 2>&1 || true
+    balooctl disable >/dev/null 2>&1 || true
+  fi
+}
+
+apply_kwin_profile() {
+  local profile="$1"
+  local qdbus_bin
+  qdbus_bin="$(command -v qdbus6 || command -v qdbus || true)"
+
+  if command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwriteconfig6 --file kwinrc --group Compositing --key LatencyPolicy "Medium"
+    kwriteconfig6 --file kwinrc --group Compositing --key WindowsBlockCompositing "true"
+    kwriteconfig6 --file kwinrc --group Plugins --key magiclampEnabled "true"
+    kwriteconfig6 --file kwinrc --group Plugins --key scaleEnabled "true"
+    kwriteconfig6 --file kwinrc --group Plugins --key slideEnabled "true"
+    kwriteconfig6 --file kwinrc --group Plugins --key translucencyEnabled "true"
+    kwriteconfig6 --file kwinrc --group Plugins --key wobblywindowsEnabled "false"
+    kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor "0.5"
+
+    # NEVER co-enable refractive/corner plugins (glass, better_blur_dx, shapecorners, blur)
+    # — multiple drawWindow() hooks crash KWin into a black screen, especially in VirtualBox.
+    local has_glass=0
+    if ls /usr/lib/qt6/plugins/kwin/effects/plugins/*glass*.so >/dev/null 2>&1; then
+      has_glass=1
+    fi
+
+    if [[ "${has_glass}" -eq 1 && "${TAHOE_SW_RENDER:-0}" -eq 0 ]]; then
+      # v9.0: Real KWin 6 Snell's Law Liquid Glass GLSL shader (4v3ngR/kwin-effects-glass)
+      # Safe on both VMSVGA 3D (OpenGL ES 3.0 Mesa SVGA3D) and bare-metal GPUs.
+      # Leaves Effect-glass tuning keys from kwinrc untouched!
+      kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key better_blur_dxEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key kwin4_effect_shapecornersEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled "true"
+    elif [[ "${profile}" == "smooth" ]]; then
+      # Pure 2D software fallback (or glass.so absent): native KWin blur + contrast
+      kwriteconfig6 --file kwinrc --group Plugins --key better_blur_dxEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key kwin4_effect_shapecornersEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled "true"
+      kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled "true"
+      kwriteconfig6 --file kwinrc --group Effect-blur --key BlurStrength "9"
+      kwriteconfig6 --file kwinrc --group Effect-blur --key NoiseStrength "0"
+    else
+      kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key kwin4_effect_shapecornersEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled "false"
+      kwriteconfig6 --file kwinrc --group Plugins --key better_blur_dxEnabled "true"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key BlurStrength "9"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key NoiseStrength "0"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key RefractionStrength "22"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key RefractionEdgeSize "16"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key RefractionCornerRadius "24"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key RefractionRGBFringing "3"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key CornerRadius "24"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key Brightness "104"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key Contrast "106"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key Saturation "142"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key ForceContrastParams "true"
+      kwriteconfig6 --file kwinrc --group Effect-better-blur-dx --key BlurCacheRateLimit "16"
+    fi
+  fi
+
+  if [[ -n "${qdbus_bin}" ]]; then
+    "${qdbus_bin}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    if ls /usr/lib/qt6/plugins/kwin/effects/plugins/*glass*.so >/dev/null 2>&1 && [[ "${TAHOE_SW_RENDER:-0}" -eq 0 ]]; then
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect blur >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect contrast >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect better_blur_dx >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect kwin4_effect_shapecorners >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect glass >/dev/null 2>&1 || true
+    elif [[ "${profile}" == "smooth" ]]; then
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect better_blur_dx >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect kwin4_effect_shapecorners >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect glass >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect blur >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect contrast >/dev/null 2>&1 || true
+    else
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect blur >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect contrast >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect kwin4_effect_shapecorners >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect glass >/dev/null 2>&1 || true
+      "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect better_blur_dx >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+cmd_boot() {
+  local probed
+  probed="$(probe_env)"
+  printf '%s\n' "${probed}" > "${CACHE_ENV}" 2>/dev/null || true
+  # shellcheck disable=SC1090
+  eval "${probed}"
+
+  ensure_zram
+
+  if [[ "${TAHOE_IS_VM}" -eq 1 ]]; then
+    write_vm_systemd_user_env
+  fi
+
+  if [[ "${TAHOE_VIRT}" == "oracle" ]] && command -v systemctl >/dev/null 2>&1; then
+    systemctl start --no-block vboxservice.service >/dev/null 2>&1 || true
+  fi
+}
+
+cmd_session() {
+  local probed
+  probed="$(probe_env)"
+  # shellcheck disable=SC1090
+  eval "${probed}"
+
+  disable_baloo_indexing
+  apply_cursor_guardrails
+
+  if [[ "${TAHOE_VIRT}" == "oracle" ]]; then
+    start_vbox_session_clients
+  fi
+
+  apply_kwin_profile "${TAHOE_PROFILE}"
+
+  # Record live cursor/env diagnostic snapshot for easy VM verification
+  local log_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/tahoe"
+  if mkdir -p "${log_dir}" 2>/dev/null; then
+    cmd_verify_cursor > "${log_dir}/cursor-check.log" 2>&1 || true
+  fi
+}
+
+cmd_verify_cursor() {
+  local kwin_pid=""
+  kwin_pid="$(pgrep -xo kwin_wayland 2>/dev/null || true)"
+  echo "kwin_wayland pid: ${kwin_pid:-not-running}"
+  if [[ -n "${kwin_pid}" && -r "/proc/${kwin_pid}/environ" ]]; then
+    tr '\0' '\n' < "/proc/${kwin_pid}/environ" | grep -E '^(KWIN_|WLR_|XCURSOR_|LIBGL_ALWAYS_SOFTWARE|QSG_RENDER_LOOP)' | sort || true
+  fi
+  echo "VBoxDRMClient count: $(pgrep -xc VBoxDRMClient 2>/dev/null || true)"
+  echo "VBoxClient count: $(pgrep -xc VBoxClient 2>/dev/null || true)"
+  echo "Selected safe cursor theme: $(pick_safe_cursor_theme)"
+  echo "MacTahoe-cursors missing shapes/SVGs:"
+  local shape missing=0
+  for shape in left_ptr default pointer hand2 text xterm arrow; do
+    if [[ ! -e "/usr/share/icons/MacTahoe-cursors/cursors/${shape}" ]]; then
+      echo "  MISSING bitmap: ${shape}"
+      missing=1
+    fi
+  done
+  if [[ -d /usr/share/icons/MacTahoe-cursors/cursors_scalable ]]; then
+    local sdir sname
+    for sdir in /usr/share/icons/MacTahoe-cursors/cursors_scalable/*; do
+      [[ -d "${sdir}" ]] || continue
+      sname="$(basename "${sdir}")"
+      if [[ -f "${sdir}/metadata.json" && ! -f "${sdir}/${sname}.svg" ]]; then
+        echo "  BROKEN scalable: ${sname} (missing ${sname}.svg)"
+        missing=1
+      fi
+    done
+  fi
+  [[ "${missing}" -eq 0 ]] && echo "  (none)"
+}
+
+cmd_fix_cursor() {
+  local probed
+  probed="$(probe_env)"
+  # shellcheck disable=SC1090
+  eval "${probed}"
+
+  # Remove duplicate VBoxDRMClient helpers cleanly (keep at most one)
+  if [[ "${TAHOE_VIRT}" == "oracle" ]]; then
+    local drm_pids first_kept=0 p
+    drm_pids="$(pgrep -x VBoxDRMClient 2>/dev/null || true)"
+    for p in ${drm_pids}; do
+      if [[ "${first_kept}" -eq 0 ]]; then
+        first_kept=1
+      else
+        kill "${p}" 2>/dev/null || true
+      fi
+    done
+    start_vbox_session_clients
+  fi
+
+  apply_cursor_guardrails
+
+  local qdbus_bin
+  qdbus_bin="$(command -v qdbus6 || command -v qdbus || true)"
+  if [[ -n "${qdbus_bin}" ]]; then
+    "${qdbus_bin}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+  fi
+  echo "Cursor guardrails reapplied (safe theme: $(pick_safe_cursor_theme))."
+}
+
+cmd_status() {
+  probe_env
+  echo "---"
+  echo "Swap:"
+  cat /proc/swaps 2>/dev/null || echo "  (unavailable)"
+  if command -v systemctl >/dev/null 2>&1; then
+    echo "vboxservice: $(systemctl is-active vboxservice.service 2>/dev/null || echo inactive)"
+  fi
+  echo "VBoxClient procs: $(pgrep -ac VBoxClient 2>/dev/null || true)"
+  echo "VBoxDRMClient procs: $(pgrep -xc VBoxDRMClient 2>/dev/null || true)"
+  echo "DRI nodes: $(ls /dev/dri 2>/dev/null | tr '\n' ' ' || echo none)"
+  if [[ -r /proc/meminfo ]]; then
+    local mem_mb
+    mem_mb="$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)"
+    echo "Guest RAM: ${mem_mb} MiB"
+    if [[ "${mem_mb}" -gt 6144 ]]; then
+      echo "Hint (Windows hosts w/ <=8GB free): 3072-4096 MiB avoids host paging/freezes in VirtualBox."
+    fi
+  fi
+  if ! grep -qw x2apic /proc/cpuinfo 2>/dev/null; then
+    echo "Note: x2apic absent (possible Hyper-V/NEM fallback; disabling Hyper-V/VMP speeds up VirtualBox)."
+  fi
+  echo "---"
+  cmd_verify_cursor
+}
+
+case "${1:---status}" in
+  --boot) cmd_boot ;;
+  --session) cmd_session ;;
+  --zram) ensure_zram ;;
+  --probe) probe_env ;;
+  --status) cmd_status ;;
+  --verify-cursor) cmd_verify_cursor ;;
+  --fix-cursor) cmd_fix_cursor ;;
+  --help|-h)
+    echo "Usage: tahoe-perf-tune [--boot|--session|--zram|--probe|--status|--verify-cursor|--fix-cursor]"
+    ;;
+  *)
+    echo "Unknown option: $1" >&2
+    echo "Usage: tahoe-perf-tune [--boot|--session|--zram|--probe|--status|--verify-cursor|--fix-cursor]" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,24 @@
+# TahoeOS 26 Starship Prompt (Light/Azure Liquid Glass accent palette)
+format = "$username$directory$git_branch$git_status$character"
+add_newline = false
+
+[username]
+show_always = false
+style_user = "bold #0052D4"
+format = "[$user]($style) "
+
+[directory]
+style = "bold #007AFF"
+truncation_length = 3
+truncation_symbol = "…/"
+
+[git_branch]
+symbol = " "
+style = "bold #2D91CA"
+
+[git_status]
+style = "#D97706"
+
+[character]
+success_symbol = "[❯](bold #007AFF)"
+error_symbol = "[❯](bold #EF4444)"

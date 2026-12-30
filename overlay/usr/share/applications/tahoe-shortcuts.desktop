@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Shortcuts
+Comment=Automations & one-click TahoeOS workflows
+Exec=/usr/local/bin/tahoe-shortcuts
+Icon=system-run
+Categories=Utility;System;
+Terminal=false

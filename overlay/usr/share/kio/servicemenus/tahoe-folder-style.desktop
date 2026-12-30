@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=customizeTahoeFolder;
+
+[Desktop Action customizeTahoeFolder]
+Name=Customize Folder (Tahoe Color/Icon)…
+Icon=folder-favorites
+Exec=/usr/local/bin/tahoe-folder-style %f

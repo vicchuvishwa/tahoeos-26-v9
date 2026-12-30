@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Live Activities
+Comment=TahoeOS 26 compact top-bar Live Activities capsule & timer card
+Exec=/usr/local/bin/tahoe-live-activity
+Icon=/usr/share/tahoe-assets/icons/topbar-live-activity-dark.svg
+Categories=Utility;
+Terminal=false

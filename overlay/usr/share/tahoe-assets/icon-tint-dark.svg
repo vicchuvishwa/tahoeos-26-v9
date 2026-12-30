@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <clipPath id="sqClip">
+      <path d="M64 4 C106 4 124 22 124 64 C124 106 106 124 64 124 C22 124 4 106 4 64 C4 22 22 4 64 4 Z"/>
+    </clipPath>
+    <linearGradient id="core" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#0B1224" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#1E293B" stop-opacity="0.42"/>
+    </linearGradient>
+    <linearGradient id="topSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="fresnelRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.62"/>
+      <stop offset="28%" stop-color="#94A3B8" stop-opacity="0.26"/>
+      <stop offset="52%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="80%" stop-color="#60A5FA" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.48"/>
+    </linearGradient>
+    <linearGradient id="prism" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.22"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#sqClip)">
+    <path d="M64 4 C106 4 124 22 124 64 C124 106 106 124 64 124 C22 124 4 106 4 64 C4 22 22 4 64 4 Z" fill="url(#core)"/>
+    <ellipse cx="64" cy="22" rx="58" ry="26" fill="url(#topSheen)"/>
+    <path d="M64 8.5 C103 8.5 119.5 25 119.5 64 C119.5 103 103 119.5 64 119.5 C25 119.5 8.5 103 8.5 64 C8.5 25 25 8.5 64 8.5 Z" fill="none" stroke="url(#prism)" stroke-width="3.0"/>
+  </g>
+  <path d="M64 4.8 C105.4 4.8 123.2 22.6 123.2 64 C123.2 105.4 105.4 123.2 64 123.2 C22.6 123.2 4.8 105.4 4.8 64 C4.8 22.6 22.6 4.8 64 4.8 Z" fill="none" stroke="url(#fresnelRim)" stroke-width="1.9"/>
+</svg>

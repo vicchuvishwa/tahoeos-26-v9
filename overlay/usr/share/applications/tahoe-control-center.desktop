@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Control Center
+Comment=TahoeOS 26 Liquid Glass Control Center
+Exec=/usr/local/bin/tahoe-control-center
+Icon=/usr/share/tahoe-assets/icons/topbar-control-center-dark.svg
+Categories=System;Settings;
+Terminal=false

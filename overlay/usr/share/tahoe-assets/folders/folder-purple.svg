@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="back" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#D8B4FE"/>
+      <stop offset="100%" stop-color="#581C87"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#7E22CE"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="18%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <path d="M12 30c0-6.6 5.4-12 12-12h24.5c4.2 0 8.1 2.2 10.2 5.8l3.5 5.8c1.1 1.8 3 2.9 5.1 2.9H104c6.6 0 12 5.4 12 12v54c0 6.6-5.4 12-12 12H24c-6.6 0-12-5.4-12-12V30z" fill="url(#back)"/>
+  <rect x="12" y="38" width="104" height="72" rx="12" ry="12" fill="url(#front)"/>
+  <rect x="12" y="38" width="104" height="72" rx="12" ry="12" fill="url(#sheen)"/>
+  <rect x="12.75" y="38.75" width="102.5" height="70.5" rx="11.25" ry="11.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="1.5"/>
+</svg>

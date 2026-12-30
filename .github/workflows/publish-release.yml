@@ -1,0 +1,57 @@
+name: Publish Existing ISO to GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Workflow run ID containing tahoeos-26-iso artifact"
+        required: true
+        default: "51977037563"
+      tag:
+        description: "Release tag"
+        required: true
+        default: "v2.0"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download existing artifact server-to-server
+        uses: actions/download-artifact@v4
+        with:
+          name: tahoeos-26-iso
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ./dist
+
+      - name: Prepare release assets (split if > 1900 MB)
+        run: |
+          cd dist
+          ls -lh
+          ISO=$(ls *.iso | head -n1)
+          SIZE=$(stat -c%s "$ISO")
+          echo "ISO=$ISO SIZE=$SIZE"
+          mkdir -p ../release_assets
+          cp SHA256SUMS ../release_assets/
+          # GitHub Release single asset limit is 2 GiB (2147483648 bytes)
+          if [ "$SIZE" -gt 1992294400 ]; then
+            echo "Splitting ISO into 1000 MiB parts..."
+            split -b 1000m -d -a 2 "$ISO" "../release_assets/${ISO}.part"
+          else
+            cp "$ISO" ../release_assets/
+          fi
+          ls -lh ../release_assets/
+
+      - name: Create/update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          gh release create "${{ inputs.tag }}" release_assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "TahoeOS 26 (${{ inputs.tag }})" \
+            --notes "Bootable Arch Linux + KDE Plasma 6 + Better Blur DX (Liquid Glass refraction) + KDE-Rounded-Corners ISO built from run ${{ inputs.run_id }}."

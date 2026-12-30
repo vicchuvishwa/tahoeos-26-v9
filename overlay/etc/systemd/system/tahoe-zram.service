@@ -1,0 +1,16 @@
+[Unit]
+Description=TahoeOS 26 fast compressed zram swap (fallback if zram-generator not active)
+DefaultDependencies=no
+After=systemd-modules-load.service local-fs.target
+Before=swap.target multi-user.target
+ConditionPathExists=!/dev/zram0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=15
+ExecStart=/usr/local/bin/tahoe-perf-tune --zram
+ExecStop=/bin/sh -c 'for d in /dev/zram*; do [ -b "$d" ] && swapoff "$d" 2>/dev/null || true; done'
+
+[Install]
+WantedBy=multi-user.target

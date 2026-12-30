@@ -1,0 +1,321 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Atomic TahoeOS 26 v9.0 Liquid Glass + Icon Tint + Optics switcher.
+# Usage:
+#   tahoe-appearance-mode light|dark|toggle
+#   tahoe-appearance-mode tint <default|blue|clear|dark|purple|red|orange|yellow|green|grey>
+#   tahoe-appearance-mode glass <glass_shader|smooth_vm|full_gpu>
+#   tahoe-appearance-mode optics <refraction|dispersion|clarity|specular|glass_style> <value>
+
+STATE_DIR="${HOME}/.config/tahoe"
+STATE_FILE="${STATE_DIR}/state.json"
+ASSET_DIR="/usr/share/tahoe-assets"
+mkdir -p "${STATE_DIR}"
+
+read_state() {
+  python3 - "$STATE_FILE" "$1" "$2" <<'PY'
+import json, sys
+p, k, d = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    with open(p, "r", encoding="utf-8") as f:
+        print(json.load(f).get(k, d))
+except Exception:
+    print(d)
+PY
+}
+
+write_states() {
+  python3 - "$STATE_FILE" "$@" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+pairs = sys.argv[2:]
+data = {}
+if p.exists():
+    try:
+        loaded = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            data = loaded
+    except Exception:
+        data = {}
+float_keys = {"refraction", "dispersion", "clarity", "specular"}
+int_keys = {"dock_size"}
+for i in range(0, len(pairs) - 1, 2):
+    k, v = pairs[i], pairs[i + 1]
+    if k in float_keys:
+        try:
+            fv = float(v)
+            max_v = 1.0 if k == "clarity" else 1.5
+            data[k] = round(max(0.0, min(max_v, fv)), 3)
+        except ValueError:
+            raise SystemExit(f"Invalid float value for {k}: {v}")
+    elif k in int_keys:
+        data[k] = int(v)
+    else:
+        data[k] = v
+p.parent.mkdir(parents=True, exist_ok=True)
+tmp = p.with_suffix(".tmp")
+tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+tmp.replace(p)
+PY
+}
+
+is_vm() {
+  local virt
+  virt="$(systemd-detect-virt 2>/dev/null || echo none)"
+  case "${virt}" in
+    oracle|vmware|qemu|kvm|virtualbox|bochs|microsoft|xen) return 0 ;;
+  esac
+  if command -v glxinfo >/dev/null 2>&1; then
+    if glxinfo -B 2>/dev/null | grep -qiE "llvmpipe|softpipe|Accelerated:[[:space:]]*no"; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+resolve_wallpaper() {
+  local mode="$1"
+  local base_name="tahoe-26-${mode}-wave"
+  if is_vm && [[ -f "${ASSET_DIR}/${base_name}-1080p.png" ]]; then
+    echo "${ASSET_DIR}/${base_name}-1080p.png"
+  elif [[ -f "${ASSET_DIR}/${base_name}.png" ]]; then
+    echo "${ASSET_DIR}/${base_name}.png"
+  elif [[ -f "${ASSET_DIR}/${base_name}-1080p.png" ]]; then
+    echo "${ASSET_DIR}/${base_name}-1080p.png"
+  elif [[ "${mode}" == "dark" ]]; then
+    echo "/usr/share/wallpapers/MacTahoe-Dark/contents/images/3840x2160.jpeg"
+  else
+    echo "/usr/share/wallpapers/MacTahoe-Light/contents/images/3840x2160.jpeg"
+  fi
+}
+
+resolve_plasma_theme() {
+  local variant="$1" # Light | Dark
+  if [[ -d "/usr/share/plasma/desktoptheme/MacTahoeLiquidKde-${variant}" ]]; then
+    echo "MacTahoeLiquidKde-${variant}"
+  else
+    echo "MacTahoe-${variant}"
+  fi
+}
+
+apply_icons() {
+  local mode="$1"
+  local tint="$2"
+  local suffix=""
+  if [[ "${mode}" == "dark" || "${tint}" == "dark" ]]; then
+    suffix="-dark"
+  fi
+  local theme_name="MacTahoe${suffix}"
+  case "${tint}" in
+    default|clear|blue|dark)
+      if [[ "${tint}" == "dark" && -d "/usr/share/icons/MacTahoe-dark" ]]; then
+        theme_name="MacTahoe-dark"
+      elif [[ "${tint}" == "blue" && -d "/usr/share/icons/MacTahoe${suffix}" ]]; then
+        theme_name="MacTahoe${suffix}"
+      fi
+      ;;
+    *)
+      local candidate="MacTahoe-${tint}${suffix}"
+      if [[ -d "/usr/share/icons/${candidate}" ]]; then
+        theme_name="${candidate}"
+      fi
+      ;;
+  esac
+  if command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwriteconfig6 --file kdeglobals --group Icons --key Theme "${theme_name}"
+  fi
+  for cfg in "${HOME}/.config/gtk-3.0/settings.ini" "${HOME}/.config/gtk-4.0/settings.ini"; do
+    if [[ -f "${cfg}" ]]; then
+      sed -i "s/^gtk-icon-theme-name=.*/gtk-icon-theme-name=${theme_name}/" "${cfg}"
+    fi
+  done
+  write_states "tint" "${tint}" "icon_tint" "${tint}"
+}
+
+apply_glass() {
+  local gmode="$1"
+  case "${gmode}" in
+    glass|glass_shader|liquid) gmode="glass_shader" ;;
+    full|full_gpu) gmode="full_gpu" ;;
+    *) gmode="smooth_vm" ;;
+  esac
+
+  if command -v kwriteconfig6 >/dev/null 2>&1; then
+    # NEVER co-enable glass, better_blur_dx, shapecorners, or stock blur simultaneously!
+    kwriteconfig6 --file kwinrc --group Plugins --key kwin4_effect_shapecornersEnabled false
+    if [[ "${gmode}" == "glass_shader" ]]; then
+      kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled false
+      kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled false
+      kwriteconfig6 --file kwinrc --group Plugins --key better_blur_dxEnabled false
+      kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled true
+    elif [[ "${gmode}" == "full_gpu" ]]; then
+      kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled false
+      kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled false
+      kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled false
+      kwriteconfig6 --file kwinrc --group Plugins --key better_blur_dxEnabled true
+    else
+      kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled false
+      kwriteconfig6 --file kwinrc --group Plugins --key better_blur_dxEnabled false
+      kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled true
+      kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled true
+      kwriteconfig6 --file kwinrc --group Effect-blur --key BlurStrength 7
+      kwriteconfig6 --file kwinrc --group Effect-blur --key NoiseStrength 0
+    fi
+  fi
+
+  local qdbus
+  qdbus="$(command -v qdbus6 || command -v qdbus || true)"
+  if [[ -n "${qdbus}" ]]; then
+    "${qdbus}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect kwin4_effect_shapecorners >/dev/null 2>&1 || true
+    if [[ "${gmode}" == "glass_shader" ]]; then
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect blur >/dev/null 2>&1 || true
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect contrast >/dev/null 2>&1 || true
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect better_blur_dx >/dev/null 2>&1 || true
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect glass >/dev/null 2>&1 || true
+    elif [[ "${gmode}" == "full_gpu" ]]; then
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect blur >/dev/null 2>&1 || true
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect contrast >/dev/null 2>&1 || true
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect glass >/dev/null 2>&1 || true
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect better_blur_dx >/dev/null 2>&1 || true
+    else
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect glass >/dev/null 2>&1 || true
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect better_blur_dx >/dev/null 2>&1 || true
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect blur >/dev/null 2>&1 || true
+      "${qdbus}" org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect contrast >/dev/null 2>&1 || true
+    fi
+  fi
+
+  write_states "glass_mode" "${gmode}"
+}
+
+apply_optics() {
+  local key="$1"
+  local val="$2"
+  case "${key}" in
+    refraction|dispersion|clarity|specular|glass_style)
+      write_states "${key}" "${val}"
+      ;;
+    style)
+      write_states "glass_style" "${val}"
+      ;;
+    *)
+      echo "Unknown optics key: ${key} (expected refraction|dispersion|clarity|specular|glass_style)" >&2
+      exit 1
+      ;;
+  esac
+}
+
+apply_mode() {
+  local mode="$1"
+  local tint
+  tint="$(read_state icon_tint "$(read_state tint default)")"
+
+  local wall gtk_theme gtk_prefer accent ptheme
+  if [[ "${mode}" == "dark" ]]; then
+    accent="#0A84FF"
+    gtk_theme="MacTahoe-Dark"
+    gtk_prefer=1
+    ptheme="$(resolve_plasma_theme Dark)"
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+      kwriteconfig6 --file kdeglobals --group General --key ColorScheme "MacTahoeDark"
+      kwriteconfig6 --file kdeglobals --group General --key Name "MacTahoeDark"
+      kwriteconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage "com.github.vinceliuice.MacTahoe-Dark"
+      kwriteconfig6 --file kdeglobals --group KDE --key widgetStyle "kvantum-dark"
+      kwriteconfig6 --file plasmarc --group Theme --key name "${ptheme}"
+      kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme "__aurorae__svg__MacTahoe-Dark"
+      kwriteconfig6 --file Kvantum/kvantum.kvconfig --group General --key theme "MacTahoeDark"
+      kwriteconfig6 --file konsolerc --group "Desktop Entry" --key DefaultProfile "TahoeDark.profile"
+    fi
+  else
+    mode="light"
+    accent="#007AFF"
+    gtk_theme="MacTahoe-Light"
+    gtk_prefer=0
+    ptheme="$(resolve_plasma_theme Light)"
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+      kwriteconfig6 --file kdeglobals --group General --key ColorScheme "MacTahoeLight"
+      kwriteconfig6 --file kdeglobals --group General --key Name "MacTahoeLight"
+      kwriteconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage "com.github.vinceliuice.MacTahoe-Light"
+      kwriteconfig6 --file kdeglobals --group KDE --key widgetStyle "kvantum"
+      kwriteconfig6 --file plasmarc --group Theme --key name "${ptheme}"
+      kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme "__aurorae__svg__MacTahoe-Light"
+      kwriteconfig6 --file Kvantum/kvantum.kvconfig --group General --key theme "MacTahoeLight"
+      kwriteconfig6 --file konsolerc --group "Desktop Entry" --key DefaultProfile "TahoeLight.profile"
+    fi
+  fi
+
+  wall="$(resolve_wallpaper "${mode}")"
+  apply_icons "${mode}" "${tint}"
+
+  for cfg in "${HOME}/.config/gtk-3.0/settings.ini" "${HOME}/.config/gtk-4.0/settings.ini"; do
+    if [[ -f "${cfg}" ]]; then
+      sed -i \
+        -e "s/^gtk-theme-name=.*/gtk-theme-name=${gtk_theme}/" \
+        -e "s/^gtk-application-prefer-dark-theme=.*/gtk-application-prefer-dark-theme=${gtk_prefer}/" \
+        "${cfg}"
+    fi
+  done
+
+  if [[ -d "/usr/share/themes/${gtk_theme}/gtk-4.0" ]]; then
+    mkdir -p "${HOME}/.config/gtk-4.0"
+    cp -rf "/usr/share/themes/${gtk_theme}/gtk-4.0/assets" "${HOME}/.config/gtk-4.0/" 2>/dev/null || true
+    cp -f "/usr/share/themes/${gtk_theme}/gtk-4.0/gtk.css" "${HOME}/.config/gtk-4.0/" 2>/dev/null || true
+    cp -f "/usr/share/themes/${gtk_theme}/gtk-4.0/gtk-dark.css" "${HOME}/.config/gtk-4.0/" 2>/dev/null || true
+  fi
+
+  if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+    if [[ "${mode}" == "dark" ]]; then
+      plasma-apply-colorscheme MacTahoeDark >/dev/null 2>&1 || true
+    else
+      plasma-apply-colorscheme MacTahoeLight >/dev/null 2>&1 || true
+    fi
+  fi
+  if command -v plasma-apply-desktoptheme >/dev/null 2>&1; then
+    plasma-apply-desktoptheme "${ptheme}" >/dev/null 2>&1 || true
+  fi
+  if command -v plasma-apply-wallpaperimage >/dev/null 2>&1 && [[ -f "${wall}" ]]; then
+    plasma-apply-wallpaperimage "${wall}" >/dev/null 2>&1 || true
+  fi
+
+  local qdbus
+  qdbus="$(command -v qdbus6 || command -v qdbus || true)"
+  if [[ -n "${qdbus}" ]]; then
+    "${qdbus}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+  fi
+
+  write_states "mode" "${mode}" "theme" "${mode}" "accent" "${accent}"
+}
+
+ACTION="${1:-toggle}"
+case "${ACTION}" in
+  light|dark)
+    apply_mode "${ACTION}"
+    ;;
+  toggle)
+    CUR="$(read_state theme "$(read_state mode light)")"
+    if [[ "${CUR}" == "light" ]]; then apply_mode dark; else apply_mode light; fi
+    ;;
+  tint)
+    NEW_TINT="${2:-default}"
+    CUR_MODE="$(read_state theme "$(read_state mode light)")"
+    apply_icons "${CUR_MODE}" "${NEW_TINT}"
+    ;;
+  glass)
+    NEW_GLASS="${2:-glass_shader}"
+    apply_glass "${NEW_GLASS}"
+    ;;
+  optics)
+    if [[ $# -lt 3 ]]; then
+      echo "Usage: $0 optics <refraction|dispersion|clarity|specular|glass_style> <value>" >&2
+      exit 1
+    fi
+    apply_optics "$2" "$3"
+    ;;
+  *)
+    echo "Usage: $0 <light|dark|toggle|tint <name>|glass <glass_shader|smooth_vm|full_gpu>|optics <key> <value>>" >&2
+    exit 1
+    ;;
+esac

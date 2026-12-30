@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Customize Folder
+Comment=Change folder color and icon style
+Exec=/usr/local/bin/tahoe-folder-style %f
+Icon=folder-favorites
+Categories=Utility;
+Terminal=false

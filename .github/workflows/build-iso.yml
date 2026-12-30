@@ -1,0 +1,83 @@
+name: Build TahoeOS 26 v9 ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "build.sh"
+      - "packages.x86_64.extra"
+      - "overlay/**"
+      - ".github/workflows/build-iso.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --privileged
+
+    steps:
+      - name: Free disk space check & install git
+        run: |
+          df -h
+          pacman -Sy --needed --noconfirm git
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build TahoeOS 26 v9 ISO
+        run: |
+          chmod +x build.sh overlay/usr/local/bin/tahoe-*
+          WORK_DIR=/tmp/tahoe-archiso-work OUT_DIR="$GITHUB_WORKSPACE/out" ./build.sh
+          ls -lh "$GITHUB_WORKSPACE/out"
+
+      - name: Upload bootable ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tahoeos-26-v9-iso
+          path: |
+            out/*.iso
+            out/SHA256SUMS
+          retention-days: 14
+
+  publish-release:
+    needs: build-iso
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download built ISO server-to-server
+        uses: actions/download-artifact@v4
+        with:
+          name: tahoeos-26-v9-iso
+          path: ./dist
+
+      - name: Prepare release assets
+        run: |
+          cd dist
+          ISO=$(ls *.iso | head -n1)
+          SIZE=$(stat -c%s "$ISO")
+          mkdir -p ../release_assets
+          cp SHA256SUMS ../release_assets/
+          if [ "$SIZE" -gt 1992294400 ]; then
+            split -b 1000m -d -a 2 "$ISO" "../release_assets/${ISO}.part"
+          else
+            cp "$ISO" ../release_assets/
+          fi
+          ls -lh ../release_assets/
+
+      - name: Publish GitHub Release v9.0-upstream-glass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "v9.0-upstream-glass" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          gh release create "v9.0-upstream-glass" release_assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "TahoeOS 26 v9.0 — Real Upstream Open-Source Liquid Glass Edition" \
+            --notes "Isolated v9.0 release (v6.1, v7.1, and v8.1 repos untouched): integrates real upstream Plasma 6.8 open-source projects with full GPL-3.0/MIT attribution — lestercorderomurillo/macos-tahoe-liquid-kde (seamless QML luisbocanegra.panel.colorizer floating glass dock & transparent top bar, Control Center, global menu, Wi-Fi/BT/Battery/Downloads/Trashcan), jaxparrow07/liquidglass-kde-widgets (real GLSL Weather, Photos, Clock, Music, Calendar), and 4v3ngR/kwin-effects-glass (compiled KWin 6.8 Snell's Law Liquid Glass refraction shader), plus click-safe cursors, Inter typography, Alt+Space Spotlight, zstd squashfs, and zram tuning."

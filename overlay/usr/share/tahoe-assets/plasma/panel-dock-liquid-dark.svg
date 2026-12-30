@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="380" height="210" viewBox="0 0 380 210">
+  <defs>
+    <linearGradient id="coreV" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0D1A30" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#1B5FC7" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="topSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E8F6FF" stop-opacity="0.273"/>
+      <stop offset="30%" stop-color="#E8F6FF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#E8F6FF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="botCaustic" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#63C5FF" stop-opacity="0.156"/>
+      <stop offset="32%" stop-color="#63C5FF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#63C5FF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="northGlass" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#09152B" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#09152B" stop-opacity="0.014"/>
+    </linearGradient>
+    <linearGradient id="shadTop" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#000512" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#000512" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shadBot" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#000512" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#000512" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shadLeft" x1="100%" y1="0%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#000512" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000512" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shadRight" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#000512" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000512" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="shadTL" cx="100%" cy="100%" r="100%">
+      <stop offset="0%" stop-color="#000512" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#000512" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shadTR" cx="0%" cy="100%" r="100%">
+      <stop offset="0%" stop-color="#000512" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#000512" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shadBL" cx="100%" cy="0%" r="100%">
+      <stop offset="0%" stop-color="#000512" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#000512" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shadBR" cx="0%" cy="0%" r="100%">
+      <stop offset="0%" stop-color="#000512" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#000512" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Hints read by KDE Plasma 6 FrameSvg -->
+  <rect id="hint-tile-center" x="0" y="0" width="2" height="2" fill="#00FF00" opacity="0.01"/>
+  <rect id="hint-stretch-borders" x="4" y="0" width="2" height="2" fill="#00FF00" opacity="0.01"/>
+  <rect id="hint-top-margin" x="2" y="10" width="2" height="6" fill="#FF00FF" opacity="0.01"/>
+  <rect id="hint-bottom-margin" x="6" y="10" width="2" height="6" fill="#FF00FF" opacity="0.01"/>
+  <rect id="hint-left-margin" x="10" y="10" width="8" height="2" fill="#FF00FF" opacity="0.01"/>
+  <rect id="hint-right-margin" x="20" y="10" width="8" height="2" fill="#FF00FF" opacity="0.01"/>
+
+  <rect id="shadow-hint-top-margin" x="140" y="10" width="2" height="6" fill="#FF00FF" opacity="0.01"/>
+  <rect id="shadow-hint-bottom-margin" x="146" y="10" width="2" height="6" fill="#FF00FF" opacity="0.01"/>
+  <rect id="shadow-hint-left-margin" x="152" y="10" width="6" height="2" fill="#FF00FF" opacity="0.01"/>
+  <rect id="shadow-hint-right-margin" x="162" y="10" width="6" height="2" fill="#FF00FF" opacity="0.01"/>
+
+  <rect id="north-hint-top-margin" x="20" y="128" width="2" height="1" fill="#FF00FF" opacity="0.01"/>
+  <rect id="north-hint-bottom-margin" x="26" y="128" width="2" height="1" fill="#FF00FF" opacity="0.01"/>
+  <rect id="north-hint-left-margin" x="32" y="128" width="8" height="2" fill="#FF00FF" opacity="0.01"/>
+  <rect id="north-hint-right-margin" x="44" y="128" width="8" height="2" fill="#FF00FF" opacity="0.01"/>
+
+  <!-- Primary 9-slice Liquid Glass floating Dock capsule (inline QtSvg-native geometry) -->
+  <g id="topleft">
+    <path d="M42 20 A22 22 0 0 0 20 42 L42 42 Z" fill="#0D1A30" fill-opacity="0.24"/>
+    <path d="M42 20 A22 22 0 0 0 20 42 L42 42 Z" fill="url(#topSheen)"/>
+    <path d="M42 22.6 A19.4 19.4 0 0 0 22.6 42" fill="none" stroke="#38BDF8" stroke-opacity="0.24" stroke-width="1.6"/>
+    <path d="M42 20.75 A21.25 21.25 0 0 0 20.75 42" fill="none" stroke="#E8F6FF" stroke-opacity="0.62" stroke-width="1.4"/>
+  </g>
+  <g id="top">
+    <rect x="42" y="20" width="44" height="22" fill="#0D1A30" fill-opacity="0.24"/>
+    <rect x="42" y="20" width="44" height="22" fill="url(#topSheen)"/>
+    <line x1="42" y1="22.6" x2="86" y2="22.6" stroke="#38BDF8" stroke-opacity="0.156" stroke-width="1.2"/>
+    <line x1="42" y1="20.75" x2="86" y2="20.75" stroke="#E8F6FF" stroke-opacity="0.62" stroke-width="1.4"/>
+  </g>
+  <g id="topright">
+    <path d="M86 20 A22 22 0 0 1 108 42 L86 42 Z" fill="#0D1A30" fill-opacity="0.24"/>
+    <path d="M86 20 A22 22 0 0 1 108 42 L86 42 Z" fill="url(#topSheen)"/>
+    <path d="M86 22.6 A19.4 19.4 0 0 1 105.4 42" fill="none" stroke="#818CF8" stroke-opacity="0.24" stroke-width="1.4"/>
+    <path d="M86 20.75 A21.25 21.25 0 0 1 107.25 42" fill="none" stroke="#9AD5FC" stroke-opacity="0.36" stroke-width="1.3"/>
+  </g>
+  <g id="left">
+    <rect x="20" y="42" width="22" height="44" fill="url(#coreV)"/>
+    <line x1="20.75" y1="42" x2="20.75" y2="86" stroke="#E8F6FF" stroke-opacity="0.14" stroke-width="1.2"/>
+  </g>
+  <g id="center">
+    <rect x="42" y="42" width="44" height="44" fill="url(#coreV)"/>
+  </g>
+  <g id="right">
+    <rect x="86" y="42" width="22" height="44" fill="url(#coreV)"/>
+    <line x1="107.25" y1="42" x2="107.25" y2="86" stroke="#63C5FF" stroke-opacity="0.14" stroke-width="1.2"/>
+  </g>
+  <g id="bottomleft">
+    <path d="M20 86 A22 22 0 0 0 42 108 L42 86 Z" fill="#1B5FC7" fill-opacity="0.12"/>
+    <path d="M20 86 A22 22 0 0 0 42 108 L42 86 Z" fill="url(#botCaustic)"/>
+    <path d="M22.6 86 A19.4 19.4 0 0 0 42 105.4" fill="none" stroke="#38BDF8" stroke-opacity="0.192" stroke-width="1.4"/>
+    <path d="M20.75 86 A21.25 21.25 0 0 0 42 107.25" fill="none" stroke="#63C5FF" stroke-opacity="0.331" stroke-width="1.3"/>
+  </g>
+  <g id="bottom">
+    <rect x="42" y="86" width="44" height="22" fill="#1B5FC7" fill-opacity="0.12"/>
+    <rect x="42" y="86" width="44" height="22" fill="url(#botCaustic)"/>
+    <line x1="42" y1="105.4" x2="86" y2="105.4" stroke="#818CF8" stroke-opacity="0.144" stroke-width="1.2"/>
+    <line x1="42" y1="107.25" x2="86" y2="107.25" stroke="#63C5FF" stroke-opacity="0.46" stroke-width="1.3"/>
+  </g>
+  <g id="bottomright">
+    <path d="M108 86 A22 22 0 0 1 86 108 L86 86 Z" fill="#1B5FC7" fill-opacity="0.12"/>
+    <path d="M108 86 A22 22 0 0 1 86 108 L86 86 Z" fill="url(#botCaustic)"/>
+    <path d="M105.4 86 A19.4 19.4 0 0 1 86 105.4" fill="none" stroke="#818CF8" stroke-opacity="0.24" stroke-width="1.5"/>
+    <path d="M107.25 86 A21.25 21.25 0 0 1 86 107.25" fill="none" stroke="#E8F6FF" stroke-opacity="0.46" stroke-width="1.4"/>
+  </g>
+
+  <!-- Soft physical drop shadow (radial/linear gradients, zero filter dependency) -->
+  <g id="shadow-topleft"><rect x="132" y="20" width="28" height="28" fill="url(#shadTL)"/></g>
+  <g id="shadow-top"><rect x="160" y="20" width="44" height="28" fill="url(#shadTop)"/></g>
+  <g id="shadow-topright"><rect x="204" y="20" width="28" height="28" fill="url(#shadTR)"/></g>
+  <g id="shadow-left"><rect x="132" y="48" width="28" height="44" fill="url(#shadLeft)"/></g>
+  <g id="shadow-right"><rect x="204" y="48" width="28" height="44" fill="url(#shadRight)"/></g>
+  <g id="shadow-bottomleft"><rect x="132" y="92" width="28" height="28" fill="url(#shadBL)"/></g>
+  <g id="shadow-bottom"><rect x="160" y="92" width="44" height="28" fill="url(#shadBot)"/></g>
+  <g id="shadow-bottomright"><rect x="204" y="92" width="28" height="28" fill="url(#shadBR)"/></g>
+
+  <!-- Exact KWin blur-behind mask -->
+  <g id="mask-topleft"><path d="M278 20 A22 22 0 0 0 256 42 L278 42 Z" fill="#000000"/></g>
+  <g id="mask-top"><rect x="278" y="20" width="44" height="22" fill="#000000"/></g>
+  <g id="mask-topright"><path d="M322 20 A22 22 0 0 1 344 42 L322 42 Z" fill="#000000"/></g>
+  <g id="mask-left"><rect x="256" y="42" width="22" height="44" fill="#000000"/></g>
+  <g id="mask-center"><rect x="278" y="42" width="44" height="44" fill="#000000"/></g>
+  <g id="mask-right"><rect x="322" y="42" width="22" height="44" fill="#000000"/></g>
+  <g id="mask-bottomleft"><path d="M256 86 A22 22 0 0 0 278 108 L278 86 Z" fill="#000000"/></g>
+  <g id="mask-bottom"><rect x="278" y="86" width="44" height="22" fill="#000000"/></g>
+  <g id="mask-bottomright"><path d="M344 86 A22 22 0 0 1 322 108 L322 86 Z" fill="#000000"/></g>
+
+  <!-- north-* 0%-style crystal-transparent top menu bar (zero bottom hairline, matches real macOS Tahoe 26) -->
+  <g id="north-topleft"><rect x="20" y="138" width="4" height="4" fill="url(#northGlass)"/></g>
+  <g id="north-top"><rect x="24" y="138" width="44" height="4" fill="url(#northGlass)"/></g>
+  <g id="north-topright"><rect x="68" y="138" width="4" height="4" fill="url(#northGlass)"/></g>
+  <g id="north-left"><rect x="20" y="142" width="4" height="20" fill="url(#northGlass)"/></g>
+  <g id="north-center"><rect x="24" y="142" width="44" height="20" fill="url(#northGlass)"/></g>
+  <g id="north-right"><rect x="68" y="142" width="4" height="20" fill="url(#northGlass)"/></g>
+  <g id="north-bottomleft"><rect x="20" y="162" width="4" height="4" fill="url(#northGlass)"/></g>
+  <g id="north-bottom"><rect x="24" y="162" width="44" height="4" fill="url(#northGlass)"/></g>
+  <g id="north-bottomright"><rect x="68" y="162" width="4" height="4" fill="url(#northGlass)"/></g>
+</svg>

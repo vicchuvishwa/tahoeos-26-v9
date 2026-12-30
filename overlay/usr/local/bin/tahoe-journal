@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""TahoeOS 26 Journal & Quick Notes — frosted glass Markdown journal with Image 1 butterfly emblem."""
+from __future__ import annotations
+
+import datetime as dt
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/tahoe")
+import tahoe_ui as ui
+
+from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+JOURNAL_DIR = Path.home() / "Documents" / "Journal"
+
+
+class ButterflyBadge(QWidget):
+    """Crisp TahoeOS 26 Journal butterfly icon matching Image 1."""
+
+    def __init__(self, size: int = 38, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(1, 1, self.width() - 2, self.height() - 2)
+        bg = QLinearGradient(r.topLeft(), r.bottomRight())
+        bg.setColorAt(0.0, QColor("#1E1B4B"))
+        bg.setColorAt(1.0, QColor("#0F172A"))
+        p.setPen(QPen(QColor(255, 255, 255, 165), 1.0))
+        p.setBrush(bg)
+        p.drawRoundedRect(r, 10.0, 10.0)
+        ui.draw_glyph(p, "butterfly", r.adjusted(5, 5, -5, -5), QColor("#FFFFFF"), stroke=1.8)
+        p.end()
+
+
+class JournalApp(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Journal — TahoeOS 26")
+        self.resize(900, 600)
+        JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
+        self.current_file: Path | None = None
+
+        root = QFrame()
+        root.setObjectName("GlassRoot")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.addWidget(root)
+
+        split = QHBoxLayout(root)
+        split.setContentsMargins(16, 16, 16, 16)
+        split.setSpacing(14)
+
+        # Sidebar
+        side = QVBoxLayout()
+        side.setSpacing(10)
+        hdr = QHBoxLayout()
+        hdr.setSpacing(8)
+        badge = ButterflyBadge(36)
+        title = QLabel("Journal")
+        title.setFont(ui.ui_font(15, QFont.Weight.Bold))
+        new_btn = QPushButton("+ New")
+        new_btn.setObjectName("PillBtn")
+        ui.set_prop(new_btn, "active", "true")
+        new_btn.clicked.connect(self.new_entry)
+        hdr.addWidget(badge)
+        hdr.addWidget(title)
+        hdr.addStretch(1)
+        hdr.addWidget(new_btn)
+        side.addLayout(hdr)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search entries…")
+        self.search.textChanged.connect(self.reload_list)
+        side.addWidget(self.search)
+
+        self.list_w = QListWidget()
+        self.list_w.setFixedWidth(258)
+        self.list_w.currentTextChanged.connect(self.open_entry)
+        side.addWidget(self.list_w, 1)
+        split.addLayout(side)
+
+        # Editor
+        ed_card = QFrame()
+        ed_card.setObjectName("GlassCard")
+        el = QVBoxLayout(ed_card)
+        el.setContentsMargins(20, 16, 20, 14)
+        el.setSpacing(10)
+        eh = QHBoxLayout()
+        self.entry_title = QLabel("Select or create an entry")
+        self.entry_title.setFont(ui.ui_font(13, QFont.Weight.DemiBold))
+        self.words_lbl = QLabel("0 words")
+        self.words_lbl.setStyleSheet("font-size: 11px; opacity: 0.72;")
+        del_btn = QPushButton("Delete")
+        del_btn.setObjectName("PillBtn")
+        del_btn.clicked.connect(self.delete_current)
+        eh.addWidget(self.entry_title)
+        eh.addStretch(1)
+        eh.addWidget(self.words_lbl)
+        eh.addWidget(del_btn)
+        el.addLayout(eh)
+
+        # Quick reflection prompt pills
+        prompts = QHBoxLayout()
+        prompts.setSpacing(6)
+        for label, snippet in [
+            ("✨ Highlight", "\n**Today's highlight:** "),
+            ("🙏 Gratitude", "\n**Grateful for:** "),
+            ("🎯 Next Step", "\n**Next focus:** "),
+        ]:
+            pb = QPushButton(label)
+            pb.setObjectName("PillBtn")
+            pb.setStyleSheet("padding: 4px 10px; font-size: 11px;")
+            pb.clicked.connect(lambda _=False, s=snippet: self.editor.insertPlainText(s))
+            prompts.addWidget(pb)
+        prompts.addStretch(1)
+        el.addLayout(prompts)
+
+        self.editor = QTextEdit()
+        self.editor.setPlaceholderText("Write your thoughts, reflections, or quick notes…")
+        self.editor.setFont(ui.ui_font(11))
+        self.editor.textChanged.connect(self.save_current)
+        el.addWidget(self.editor, 1)
+        split.addWidget(ed_card, 1)
+
+        self.setStyleSheet(ui.base_qss(ui.current_mode()))
+        if not list(JOURNAL_DIR.glob("*.md")):
+            welcome = JOURNAL_DIR / f"{dt.date.today().isoformat()} Welcome.md"
+            welcome.write_text(
+                "# Welcome to TahoeOS 26 Journal\n\n"
+                "Your reflections are stored privately on-device as plain Markdown in `~/Documents/Journal/`.\n",
+                encoding="utf-8",
+            )
+        self.reload_list()
+
+    def reload_list(self) -> None:
+        q = self.search.text().strip().lower()
+        self.list_w.blockSignals(True)
+        self.list_w.clear()
+        files = sorted(JOURNAL_DIR.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for f in files:
+            if not q or q in f.stem.lower() or q in f.read_text(encoding="utf-8", errors="ignore").lower():
+                self.list_w.addItem(f.stem)
+        self.list_w.blockSignals(False)
+        if self.list_w.count() > 0:
+            self.list_w.setCurrentRow(0)
+            self.open_entry(self.list_w.currentItem().text())
+
+    def open_entry(self, name: str) -> None:
+        if not name:
+            return
+        p = JOURNAL_DIR / f"{name}.md"
+        if not p.exists():
+            return
+        self.current_file = p
+        self.entry_title.setText(name)
+        self.editor.blockSignals(True)
+        txt = p.read_text(encoding="utf-8", errors="ignore")
+        self.editor.setPlainText(txt)
+        self.editor.blockSignals(False)
+        self.words_lbl.setText(f"{len(txt.split())} words")
+
+    def save_current(self) -> None:
+        if self.current_file:
+            txt = self.editor.toPlainText()
+            self.current_file.write_text(txt, encoding="utf-8")
+            self.words_lbl.setText(f"{len(txt.split())} words")
+
+    def new_entry(self) -> None:
+        ts = dt.datetime.now().strftime("%Y-%m-%d %H-%M-%S")
+        p = JOURNAL_DIR / f"{ts} Note.md"
+        p.write_text(f"# Note — {ts}\n\n", encoding="utf-8")
+        self.reload_list()
+        self.editor.setFocus()
+
+    def delete_current(self) -> None:
+        if self.current_file and self.current_file.exists():
+            self.current_file.unlink()
+            self.current_file = None
+            self.editor.clear()
+            self.entry_title.setText("Deleted")
+            self.reload_list()
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("Journal")
+    w = JournalApp()
+    w.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

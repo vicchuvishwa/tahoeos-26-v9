@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""TahoeOS 26 Spotlight Search — floating capsule pill + quick filter circles matching Image 1."""
+from __future__ import annotations
+
+import ast
+import configparser
+import operator
+import shlex
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/tahoe")
+import tahoe_ui as ui
+
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QPainter
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+SAFE_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+    ast.Mod: operator.mod,
+    ast.USub: operator.neg,
+    ast.UAdd: operator.pos,
+}
+
+
+def safe_eval_math(expr: str) -> str | None:
+    expr = expr.strip()
+    if not expr or not any(ch in expr for ch in "+-*/%^"):
+        return None
+    expr = expr.replace("^", "**")
+    try:
+        tree = ast.parse(expr, mode="eval")
+
+        def _eval(node):
+            if isinstance(node, ast.Expression):
+                return _eval(node.body)
+            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+                return node.value
+            if isinstance(node, ast.BinOp) and type(node.op) in SAFE_OPS:
+                return SAFE_OPS[type(node.op)](_eval(node.left), _eval(node.right))
+            if isinstance(node, ast.UnaryOp) and type(node.op) in SAFE_OPS:
+                return SAFE_OPS[type(node.op)](_eval(node.operand))
+            raise ValueError("unsafe")
+
+        val = _eval(tree)
+        if isinstance(val, float) and val.is_integer():
+            return str(int(val))
+        return f"{val:.6g}" if isinstance(val, float) else str(val)
+    except Exception:
+        return None
+
+
+def _fuzzy_score(q: str, text: str) -> int:
+    if not q:
+        return 1
+    t = text.lower()
+    if q in t:
+        return 100 - t.index(q)
+    # subsequence check
+    idx = 0
+    for ch in q:
+        found = t.find(ch, idx)
+        if found == -1:
+            return 0
+        idx = found + 1
+    return 25
+
+
+def load_apps() -> list[tuple[str, str, str]]:
+    seen: set[str] = set()
+    apps: list[tuple[str, str, str]] = []
+    dirs = [Path("/usr/share/applications"), Path.home() / ".local/share/applications"]
+    for d in dirs:
+        if not d.exists():
+            continue
+        for f in d.glob("*.desktop"):
+            cp = configparser.ConfigParser(interpolation=None)
+            try:
+                cp.read(f, encoding="utf-8")
+                if not cp.has_section("Desktop Entry"):
+                    continue
+                de = cp["Desktop Entry"]
+                if de.get("NoDisplay", "false").lower() == "true":
+                    continue
+                if de.get("Hidden", "false").lower() == "true":
+                    continue
+                name = de.get("Name", "").strip()
+                exec_cmd = de.get("Exec", "").strip()
+                icon = de.get("Icon", "").strip()
+                if not name or not exec_cmd or name.lower() in seen:
+                    continue
+                seen.add(name.lower())
+                clean_cmd = " ".join(tok for tok in shlex.split(exec_cmd) if not tok.startswith("%"))
+                apps.append((name, clean_cmd, icon))
+            except Exception:
+                continue
+    apps.sort(key=lambda x: x[0].lower())
+    return apps
+
+
+ACTIONS = [
+    ("Switch Light / Dark Glass", "/usr/local/bin/tahoe-appearance-mode toggle", "weather-clear"),
+    ("Open Control Center", "/usr/local/bin/tahoe-control-center", "preferences-system"),
+    ("Customize Control Center", "/usr/local/bin/tahoe-control-center --edit", "preferences-system"),
+    ("About TahoeOS 26 & Tint Studio", "/usr/local/bin/tahoe-about", "help-about"),
+    ("Open Live Activities Pill", "/usr/local/bin/tahoe-live-activity --expanded", "clock"),
+    ("Open Game Overlay HUD", "/usr/local/bin/tahoe-game-overlay", "input-gaming"),
+    ("Open Journal & Quick Notes", "/usr/local/bin/tahoe-journal", "accessories-text-editor"),
+    ("Open Shortcuts & Automations", "/usr/local/bin/tahoe-shortcuts", "system-run"),
+    ("Customize Folder Color / Emoji", "/usr/local/bin/tahoe-folder-style", "folder"),
+    ("Take Screenshot", "spectacle", "applets-screenshooter"),
+    ("System Settings", "systemsettings", "preferences-system"),
+    ("Terminal (Tahoe Glass)", "konsole", "utilities-terminal"),
+    ("Files (Finder)", "dolphin", "system-file-manager"),
+    ("Lock Screen", "loginctl lock-session", "system-lock-screen"),
+    ("Restart", "systemctl reboot", "system-reboot"),
+    ("Shut Down", "systemctl poweroff", "system-shutdown"),
+]
+
+
+class FilterCircle(QWidget):
+    """Floating circular quick-filter button beside Spotlight pill matching Image 1."""
+
+    clicked = pyqtSignal(str)
+
+    def __init__(self, key: str, glyph: str, tip: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.key = key
+        self.glyph = glyph
+        self.active = False
+        self.hovered = False
+        self.setFixedSize(46, 46)
+        self.setToolTip(tip)
+        ui.set_interactive_cursor(self)
+
+    def set_active(self, val: bool) -> None:
+        self.active = val
+        self.update()
+
+    def enterEvent(self, e) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hovered = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.key)
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.active:
+            tc = QColor(255, 255, 255, 244)
+            bc = QColor(232, 242, 255, 232)
+            gc = QColor("#007AFF")
+        else:
+            tc = QColor(255, 255, 255, 198 if self.hovered else 148)
+            bc = QColor(225, 240, 255, 178 if self.hovered else 128)
+            gc = QColor(15, 23, 42, 224)
+
+        glass = ui.render_glass_pixmap(
+            46, 46, radius=23.0,
+            top_color=tc, bottom_color=bc,
+            border_top=QColor(255, 255, 255, 225),
+            border_bottom=QColor(255, 255, 255, 118),
+            sheen_alpha=40, shadow_pad=0, shadow_alpha=0,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="clear",
+        )
+        p.drawPixmap(0, 0, glass)
+        if self.hovered:
+            ui.draw_hover_glint(p, QRectF(0, 0, 46, 46), 23.0, 0.4, 0.25, alpha=48)
+        ui.draw_glyph(p, self.glyph, QRectF(12, 12, 22, 22), gc, stroke=1.9)
+        p.end()
+
+
+class SearchBarPill(QWidget):
+    """Cached rounded-28px white Liquid Glass pill container matching Image 1."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(52)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        glass = ui.render_glass_pixmap(
+            self.width(), self.height(), radius=26.0,
+            top_color=QColor(255, 255, 255, 198),
+            bottom_color=QColor(238, 246, 255, 178),
+            border_top=QColor(255, 255, 255, 248),
+            border_bottom=QColor(255, 255, 255, 165),
+            sheen_alpha=44, shadow_pad=0, shadow_alpha=0,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="clear",
+        )
+        p.drawPixmap(0, 0, glass)
+        ui.draw_glyph(p, "search", QRectF(17, 15, 22, 22), QColor("#334155"), stroke=2.0)
+        p.end()
+
+
+class ResultsGlassPanel(QFrame):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._mode = ui.current_mode()
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self._mode == "dark":
+            tc, bc = QColor(24, 34, 52, 228), QColor(16, 24, 40, 222)
+        else:
+            tc, bc = QColor(246, 249, 255, 212), QColor(234, 242, 255, 198)
+        glass = ui.render_glass_pixmap(
+            self.width(), self.height(), radius=24.0,
+            top_color=tc, bottom_color=bc,
+            border_top=QColor(255, 255, 255, 220),
+            border_bottom=QColor(255, 255, 255, 110),
+            sheen_alpha=30, shadow_pad=0, shadow_alpha=0,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="regular", mode=self._mode,
+        )
+        p.drawPixmap(0, 0, glass)
+        p.end()
+
+
+class Spotlight(QWidget):
+    files_ready = pyqtSignal(str, list)
+
+    def __init__(self, initial_tab: str = "all") -> None:
+        super().__init__()
+        self.setWindowTitle("Spotlight Search")
+        ui.apply_overlay_flags(self, layer="top", accepts_focus=True)
+        self.setFixedWidth(720)
+
+        self.mode_tab = initial_tab
+        self.apps = load_apps()
+        self._search_seq = 0
+        self._file_timer = QTimer(self)
+        self._file_timer.setSingleShot(True)
+        self._file_timer.timeout.connect(self._run_file_search_async)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 12, 12, 12)
+        outer.setSpacing(10)
+
+        # Top row: floating Spotlight Search pill + 4 quick filter circles (Image 1!)
+        bar_row = QHBoxLayout()
+        bar_row.setSpacing(8)
+
+        self.pill = SearchBarPill(self)
+        self.pill.setMinimumWidth(460)
+        pill_l = QHBoxLayout(self.pill)
+        pill_l.setContentsMargins(46, 4, 18, 4)
+        self.query = QLineEdit()
+        self.query.setPlaceholderText("Spotlight Search")
+        self.query.setFont(ui.ui_font(12, QFont.Weight.Normal))
+        self.query.setStyleSheet(
+            "QLineEdit { background: transparent; border: none; color: #0F172A; padding: 0; }"
+        )
+        self.query.textChanged.connect(self.refresh)
+        self.query.returnPressed.connect(self.activate_current)
+        pill_l.addWidget(self.query, 1)
+        bar_row.addWidget(self.pill, 1)
+
+        self.filter_btns: dict[str, FilterCircle] = {}
+        for key, glyph, tip in [
+            ("apps", "apps", "Apps"),
+            ("files", "folder", "Files"),
+            ("actions", "actions", "Actions & Quick Keys"),
+            ("clip", "clipboard", "Clipboard"),
+        ]:
+            btn = FilterCircle(key, glyph, tip, self)
+            btn.clicked.connect(self.toggle_tab)
+            self.filter_btns[key] = btn
+            bar_row.addWidget(btn)
+        outer.addLayout(bar_row)
+
+        # Results frosted card + Quick Keys footer
+        self.res_panel = ResultsGlassPanel(self)
+        rl = QVBoxLayout(self.res_panel)
+        rl.setContentsMargins(14, 12, 14, 10)
+        rl.setSpacing(6)
+
+        self.results = QListWidget()
+        self.results.setMaximumHeight(290)
+        self.results.itemActivated.connect(self.run_item)
+        rl.addWidget(self.results)
+
+        hint = QLabel("Tab  Switch Filter   ·   ↵  Run   ·   Esc  Close   ·   Math (e.g. 24*7) supported")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setStyleSheet("font-size: 10.5px; color: rgba(30, 41, 59, 215); padding-top: 2px;")
+        rl.addWidget(hint)
+        outer.addWidget(self.res_panel)
+
+        self.files_ready.connect(self._append_files)
+        self.setStyleSheet(ui.base_qss(ui.current_mode()))
+        self._sync_filter_visuals()
+        self.refresh("")
+        self.center_upper()
+        self.query.setFocus()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        ui.clear_transparent(p)
+        p.end()
+
+    def apply_blur_region(self) -> None:
+        rects = [(self.pill.x(), self.pill.y(), self.pill.width(), self.pill.height(), 26)]
+        for btn in self.filter_btns.values():
+            rects.append((btn.x(), btn.y(), btn.width(), btn.height(), 23))
+        if self.res_panel.isVisible():
+            rects.append((self.res_panel.x(), self.res_panel.y(), self.res_panel.width(), self.res_panel.height(), 24))
+        ui.enable_blur_rects(self, rects)
+
+    def center_upper(self) -> None:
+        self.adjustSize()
+        ui.place_window(self, "upper_center", margin_x=16, margin_y=12, top_bar_min=44)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not ui.set_layer_shell(
+            self,
+            layer=ui.LAYER_OVERLAY,
+            anchors=ui.ANCHOR_TOP,
+            margin_top=110,
+            keyboard_mode=ui.KB_EXCLUSIVE,
+            exclusive_zone=0,
+            scope="tahoe-spotlight",
+        ):
+            self.center_upper()
+            ui.skip_taskbar(self)
+        QTimer.singleShot(0, self.apply_blur_region)
+
+    def toggle_tab(self, key: str) -> None:
+        self.mode_tab = "all" if self.mode_tab == key else key
+        self._sync_filter_visuals()
+        self.refresh(self.query.text())
+
+    def _sync_filter_visuals(self) -> None:
+        for k, b in self.filter_btns.items():
+            b.set_active(k == self.mode_tab)
+
+    def refresh(self, text: str) -> None:
+        q = text.strip().lower()
+        self.results.clear()
+        self._search_seq += 1
+
+        if self.mode_tab == "all":
+            ans = safe_eval_math(text)
+            if ans is not None:
+                it = QListWidgetItem(f"=   {ans}     (Enter to copy)")
+                it.setData(Qt.ItemDataRole.UserRole, ("copy", ans))
+                self.results.addItem(it)
+
+        if self.mode_tab == "clip":
+            clip = ui.run_cmd(["wl-paste", "--no-newline"]) or ui.run_cmd(["xclip", "-o", "-selection", "clipboard"]) or "(Clipboard empty)"
+            it = QListWidgetItem(f"Clipboard:  {clip[:110]}")
+            it.setData(Qt.ItemDataRole.UserRole, ("copy", clip))
+            self.results.addItem(it)
+            return
+
+        if self.mode_tab in ("all", "actions"):
+            scored = []
+            for name, cmd, ic in ACTIONS:
+                sc = _fuzzy_score(q, name)
+                if sc:
+                    scored.append((sc, name, cmd, ic))
+            scored.sort(key=lambda x: -x[0])
+            for _, name, cmd, ic in scored[:10]:
+                it = QListWidgetItem(f"  {name}")
+                it.setIcon(QIcon.fromTheme(ic))
+                it.setData(Qt.ItemDataRole.UserRole, ("cmd", cmd))
+                self.results.addItem(it)
+
+        if self.mode_tab in ("all", "apps"):
+            scored = []
+            for name, cmd, ic in self.apps:
+                sc = max(_fuzzy_score(q, name), _fuzzy_score(q, cmd) - 10)
+                if sc > 0:
+                    scored.append((sc, name, cmd, ic))
+            scored.sort(key=lambda x: (-x[0], x[1].lower()))
+            for _, name, cmd, ic in scored[:14]:
+                it = QListWidgetItem(f"  {name}")
+                if ic:
+                    it.setIcon(QIcon.fromTheme(ic))
+                it.setData(Qt.ItemDataRole.UserRole, ("cmd", cmd))
+                self.results.addItem(it)
+
+        if self.results.count() > 0:
+            self.results.setCurrentRow(0)
+        # Smooth Spotlight results expand animation (220ms OutCubic)
+        if not ui.is_offscreen() and self.isVisible():
+            target_h = min(310, max(54, self.results.count() * 34 + 44))
+            anim = getattr(self, "_sp_anim", None)
+            if anim is None:
+                anim = QPropertyAnimation(self.res_panel, b"maximumHeight", self)
+                anim.setDuration(220)
+                anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+                self._sp_anim = anim
+            anim.stop()
+            anim.setStartValue(self.res_panel.height())
+            anim.setEndValue(target_h)
+            anim.start()
+
+        # Async file search so typing stays instantaneously smooth
+        if self.mode_tab == "files" or (self.mode_tab == "all" and len(q) >= 2):
+            self._file_timer.start(120)
+
+    def _run_file_search_async(self) -> None:
+        if ui.is_offscreen():
+            return
+        q = self.query.text().strip()
+        seq = str(self._search_seq)
+
+        def _worker() -> None:
+            home = str(Path.home())
+            found = ui.run_cmd(["find", home, "-maxdepth", "3", "-not", "-path", "*/.*", "-iname", f"*{q}*"], timeout=1.5)
+            paths = [p for p in found.splitlines() if p][:10]
+            self.files_ready.emit(seq, paths)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _append_files(self, seq: str, paths: list) -> None:
+        if seq != str(self._search_seq):
+            return
+        home = str(Path.home())
+        for p in paths:
+            it = QListWidgetItem(f"  {p.replace(home, '~')}")
+            it.setIcon(QIcon.fromTheme("text-x-generic"))
+            it.setData(Qt.ItemDataRole.UserRole, ("open", p))
+            self.results.addItem(it)
+
+    def activate_current(self) -> None:
+        item = self.results.currentItem()
+        if item:
+            self.run_item(item)
+
+    def run_item(self, item: QListWidgetItem) -> None:
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if not data:
+            return
+        kind, val = data
+        if kind == "copy":
+            QApplication.clipboard().setText(str(val))
+            subprocess.run(["wl-copy"], input=str(val), text=True, check=False)
+        elif kind == "open":
+            ui.launch_detached(["xdg-open", str(val)])
+        elif kind == "cmd":
+            ui.launch_detached(shlex.split(str(val)))
+        self.close()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            ui.animate_close(self, quit_app=True)
+        elif event.key() == Qt.Key.Key_Tab:
+            order = ["all", "apps", "files", "actions", "clip"]
+            nxt = order[(order.index(self.mode_tab) + 1) % len(order)]
+            self.mode_tab = nxt
+            self._sync_filter_visuals()
+            self.refresh(self.query.text())
+        elif event.key() == Qt.Key.Key_Down and self.query.hasFocus():
+            self.results.setCurrentRow(min(self.results.count() - 1, self.results.currentRow() + 1))
+        elif event.key() == Qt.Key.Key_Up and self.query.hasFocus():
+            self.results.setCurrentRow(max(0, self.results.currentRow() - 1))
+        else:
+            super().keyPressEvent(event)
+
+
+def main() -> int:
+    ui.ensure_overlay_platform()
+    app = QApplication(sys.argv)
+    app.setApplicationName("Tahoe Spotlight")
+    if ui.send_single_instance_msg("spotlight", "toggle"):
+        return 0
+    tab = "actions" if "--actions" in sys.argv else ("files" if "--files" in sys.argv else "all")
+    w = Spotlight(initial_tab=tab)
+    if "--voice" in sys.argv:
+        w.query.setPlaceholderText("Listening or type your request…")
+    _ipc = ui.SingleInstanceServer("spotlight", lambda _m: ui.animate_close(w, quit_app=True))
+    ui.set_layer_shell(
+        w,
+        layer=ui.LAYER_OVERLAY,
+        anchors=ui.ANCHOR_TOP,
+        margin_top=110,
+        keyboard_mode=ui.KB_EXCLUSIVE,
+        exclusive_zone=0,
+        scope="tahoe-spotlight",
+    )
+    ui.animate_open(w, 160)
+    rc = app.exec()
+    _ipc.close()
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

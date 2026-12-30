@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""TahoeOS 26 Game Overlay — compact floating translucent HUD matching Image 1."""
+from __future__ import annotations
+
+import glob
+import sys
+import time
+
+sys.path.insert(0, "/usr/local/lib/tahoe")
+import tahoe_ui as ui
+
+from PyQt6.QtCore import QRectF, Qt, QTimer
+from PyQt6.QtGui import QColor, QCursor, QFont, QGuiApplication, QLinearGradient, QPainter, QPen
+from PyQt6.QtWidgets import QApplication, QWidget
+
+
+def _read_cpu_sample() -> tuple[int, int]:
+    try:
+        with open("/proc/stat", "r", encoding="utf-8") as f:
+            parts = f.readline().split()[1:]
+        vals = [int(x) for x in parts[:8]]
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+        return (sum(vals), idle)
+    except Exception:
+        return (0, 0)
+
+
+def _read_mem_pct() -> tuple[int, str]:
+    try:
+        info: dict[str, int] = {}
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                info[k.strip()] = int(v.strip().split()[0])
+        total = info.get("MemTotal", 1)
+        avail = info.get("MemAvailable", total)
+        used = total - avail
+        pct = int(round((used / max(1, total)) * 100))
+        return (pct, f"{used / (1024 * 1024):.1f}/{total / (1024 * 1024):.1f} GB")
+    except Exception:
+        return (0, "N/A")
+
+
+def _detect_controller() -> tuple[bool, str]:
+    js = sorted(glob.glob("/dev/input/js*"))
+    if js:
+        try:
+            idx = js[0].rsplit("js", 1)[-1]
+            name_p = f"/sys/class/input/js{idx}/device/name"
+            with open(name_p, "r", encoding="utf-8") as f:
+                return (True, f.read().strip()[:26])
+        except Exception:
+            return (True, "Gamepad Connected")
+    return (False, "No Controller Detected")
+
+
+class GameOverlay(QWidget):
+    """Floating TahoeOS 26 Game Overlay HUD with live /proc stats, controller status & quick actions."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Tahoe Game Overlay")
+        ui.apply_overlay_flags(self, layer="top", accepts_focus=False)
+        self.pad = 12
+        self.card_w = 340
+        self.setFixedSize(self.card_w + self.pad * 2, 224 + self.pad * 2)
+
+        self._prev_cpu = _read_cpu_sample()
+        self._last_tick = time.monotonic()
+        self.cpu_pct = 0
+        self.mem_pct, self.mem_txt = _read_mem_pct()
+        self.ctrl_ok, self.ctrl_name = _detect_controller()
+        self.muted = False
+        ui.set_interactive_cursor(self)
+        ui.place_window(self, "game_hud", margin_x=24, margin_y=12, top_bar_min=44)
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._refresh)
+        self.timer.start(1000)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not ui.set_layer_shell(
+            self,
+            layer=ui.LAYER_OVERLAY,
+            anchors=ui.ANCHOR_TOP | ui.ANCHOR_RIGHT,
+            margin_top=44, margin_right=20,
+            keyboard_mode=ui.KB_NONE,
+            exclusive_zone=0,
+            scope="tahoe-game-overlay",
+        ):
+            ui.place_window(self, "game_hud", margin_x=24, margin_y=12, top_bar_min=44)
+            ui.skip_taskbar(self)
+        QTimer.singleShot(0, lambda: ui.enable_blur_rects(self, [
+            (self.pad, self.pad, self.card_w, 136, 26),
+            (self.pad, 152, self.card_w, 62, 26),
+        ]))
+
+    def _refresh(self) -> None:
+        now = _read_cpu_sample()
+        dt_total = now[0] - self._prev_cpu[0]
+        dt_idle = now[1] - self._prev_cpu[1]
+        self._prev_cpu = now
+        if dt_total > 0:
+            self.cpu_pct = max(0, min(100, int(round((1.0 - dt_idle / dt_total) * 100))))
+        self.mem_pct, self.mem_txt = _read_mem_pct()
+        self.ctrl_ok, self.ctrl_name = _detect_controller()
+        self.update()
+
+    def mouseReleaseEvent(self, e) -> None:
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        x = e.position().x() - self.pad
+        y = e.position().y() - self.pad
+        # Close button top-right
+        if x > self.card_w - 38 and y < 38:
+            self.close()
+            return
+        # Bottom card quick action buttons (Mute / Capture)
+        if y >= 150:
+            if self.card_w - 92 <= x <= self.card_w - 52:
+                self.muted = not self.muted
+                ui.run_cmd_async(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+                self.update()
+            elif self.card_w - 46 <= x <= self.card_w - 8:
+                ui.launch_detached(["spectacle"])
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key.Key_Escape:
+            self.close()
+        super().keyPressEvent(e)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        ui.clear_transparent(p)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        pad = self.pad
+        w = self.card_w
+
+        # Top HUD Card: Challenge + Live /proc telemetry (matches Image 1 dark frosted violet-slate glass)
+        top_glass = ui.render_glass_pixmap(
+            w, 136, radius=26.0,
+            top_color=QColor(46, 36, 66, 178),
+            bottom_color=QColor(24, 26, 46, 188),
+            border_top=QColor(255, 255, 255, 165),
+            border_bottom=QColor(244, 114, 182, 92),
+            sheen_alpha=36, shadow_pad=pad, shadow_alpha=68,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="regular",
+        )
+        p.drawPixmap(0, 0, top_glass)
+
+        # Header
+        ui.draw_glyph(p, "rocket", QRectF(pad + 16, pad + 14, 18, 18), QColor("#FB7185"), stroke=1.9)
+        p.setPen(QColor(255, 255, 255, 238))
+        p.setFont(ui.ui_font(9, QFont.Weight.DemiBold))
+        p.drawText(QRectF(pad + 39, pad + 13, 180, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Game Overlay  ·  Live HUD")
+
+        # Close X pill
+        p.setPen(QColor(255, 255, 255, 195))
+        p.setFont(ui.ui_font(10, QFont.Weight.Bold))
+        p.drawText(QRectF(pad + w - 34, pad + 12, 22, 22), Qt.AlignmentFlag.AlignCenter, "×")
+
+        # 3 vibrant player/stat badges matching Image 1's circular avatar row
+        badges = [
+            ("#38BDF8", "#2563EB", f"{self.cpu_pct}%", "CPU"),
+            ("#A855F7", "#EC4899", f"{self.mem_pct}%", "RAM"),
+            ("#22C55E", "#0EA5E9", "60", "Hz Cap"),
+        ]
+        for idx, (c1, c2, big, small) in enumerate(badges):
+            bx = pad + 26 + idx * 102
+            by = pad + 44
+            br = QRectF(bx, by, 68, 68)
+            g = QLinearGradient(br.topLeft(), br.bottomRight())
+            g.setColorAt(0.0, QColor(c1))
+            g.setColorAt(1.0, QColor(c2))
+            p.setPen(QPen(QColor(255, 255, 255, 190), 1.8))
+            p.setBrush(g)
+            p.drawEllipse(br)
+            p.setPen(QColor("#FFFFFF"))
+            p.setFont(ui.ui_font(12, QFont.Weight.Bold))
+            p.drawText(QRectF(bx, by + 13, 68, 24), Qt.AlignmentFlag.AlignCenter, big)
+            p.setPen(QColor(240, 248, 255, 228))
+            p.setFont(ui.ui_font(8, QFont.Weight.DemiBold))
+            p.drawText(QRectF(bx, by + 37, 68, 16), Qt.AlignmentFlag.AlignCenter, small)
+
+        # Memory footer caption
+        p.setPen(QColor(226, 232, 240, 195))
+        p.setFont(ui.ui_font(8, QFont.Weight.Medium))
+        p.drawText(QRectF(pad + 18, pad + 114, w - 36, 16), Qt.AlignmentFlag.AlignCenter, f"Memory Used: {self.mem_txt}  ·  Esc to close")
+
+        # Bottom pill: Controller status + Mute & Capture shortcuts (matching Image 1!)
+        by = 152
+        bot_glass = ui.render_glass_pixmap(
+            w, 62, radius=26.0,
+            top_color=QColor(46, 38, 66, 178),
+            bottom_color=QColor(24, 26, 46, 188),
+            border_top=QColor(255, 255, 255, 160),
+            border_bottom=QColor(255, 255, 255, 68),
+            sheen_alpha=32, shadow_pad=pad, shadow_alpha=58,
+            dpr=self.devicePixelRatioF(),
+            widget=self, variant="regular",
+        )
+        p.drawPixmap(0, by - pad, bot_glass)
+
+        ui.draw_glyph(p, "controller", QRectF(pad + 16, by + 18, 26, 26), QColor("#FFFFFF" if self.ctrl_ok else "#94A3B8"), stroke=1.9)
+        p.setPen(QColor("#FFFFFF"))
+        p.setFont(ui.ui_font(9, QFont.Weight.DemiBold))
+        p.drawText(QRectF(pad + 50, by + 13, 190, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.ctrl_name)
+        p.setPen(QColor(203, 213, 225, 210))
+        p.setFont(ui.ui_font(8, QFont.Weight.Normal))
+        p.drawText(QRectF(pad + 50, by + 31, 190, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Default Profile" if self.ctrl_ok else "Plug in USB/BT controller")
+
+        # Quick Mute & Capture circles
+        for ox, glyph, active in [(w - 86, "speaker_low" if self.muted else "speaker_high", self.muted), (w - 44, "capture", False)]:
+            cr = QRectF(pad + ox, by + 14, 34, 34)
+            p.setPen(QPen(QColor(255, 255, 255, 145), 1.0))
+            p.setBrush(QColor(239, 68, 68, 200) if active else QColor(255, 255, 255, 42))
+            p.drawEllipse(cr)
+            ui.draw_glyph(p, glyph, cr.adjusted(7, 7, -7, -7), QColor("#FFFFFF"), stroke=1.8)
+
+        p.end()
+
+
+def main() -> int:
+    ui.ensure_overlay_platform()
+    app = QApplication(sys.argv)
+    app.setApplicationName("Tahoe Game Overlay")
+    if ui.send_single_instance_msg("game-overlay", "toggle"):
+        return 0
+    w = GameOverlay()
+    _ipc = ui.SingleInstanceServer("game-overlay", lambda _m: ui.animate_close(w, quit_app=True))
+    ui.set_layer_shell(
+        w,
+        layer=ui.LAYER_OVERLAY,
+        anchors=ui.ANCHOR_TOP | ui.ANCHOR_RIGHT,
+        margin_top=44, margin_right=20,
+        keyboard_mode=ui.KB_NONE,
+        exclusive_zone=0,
+        scope="tahoe-game-overlay",
+    )
+    ui.animate_open(w, 160)
+    rc = app.exec()
+    _ipc.close()
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

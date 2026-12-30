@@ -1,0 +1,10 @@
+# TahoeOS 26 — VirtualBox / VM I/O scheduler & mouse keep-awake rules
+
+# Avoid heavy BFQ queue overhead on virtual NVMe / virtio-blk devices
+ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*|vd[a-z]", ATTR{queue/scheduler}="none"
+
+# Low-latency mq-deadline on virtual SATA/SCSI disks
+ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+
+# Keep VirtualBox USB Tablet pointer always awake (prevents pointer sleep/lag)
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="80ee", ATTR{idProduct}=="0021", TEST=="power/control", ATTR{power/control}="on"
